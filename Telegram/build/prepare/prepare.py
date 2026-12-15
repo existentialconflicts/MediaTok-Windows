@@ -1985,7 +1985,7 @@ version: 4
 """)
 
 stage('wallet-engine', """
-version: 4
+version: 5
 depends:patches/wallet-engine.patch
 win:
     SET "GIT_LFS_SKIP_SMUDGE=1"
@@ -1998,6 +1998,7 @@ win_mac:
     git fetch --depth=1 origin """ + walletEngineRevision + """
     git checkout FETCH_HEAD
     git apply ../patches/wallet-engine.patch
+    """" + sys.executable + """" -c "import pathlib; [p.write_text(p.read_text(encoding='utf-8').replace('=1.0.229', '=1.0.230'), encoding='utf-8') for p in pathlib.Path('.').rglob('Cargo.toml')]"
 """)
 
 tinyasrRevision = 'e034289132667fa8e87dd8d474a4dc59d447b2dc'
@@ -2055,7 +2056,7 @@ stage('tmarkdown', """
 # flushes a cache whose generated source the CI prune had already deleted.
 # The wallet-engine patch rewrites those sources, so it is a dependency here.
 stage('tdesktop_rust', """
-version: 3.""" + tlottieRevision + '.' + walletEngineRevision + '.' + tinyasrRevision + '.' + tinylidRevision + '.' + tmathRevision + '.' + tmarkdownRevision + """
+version: 4.""" + tlottieRevision + '.' + walletEngineRevision + '.' + tinyasrRevision + '.' + tinylidRevision + '.' + tmathRevision + '.' + tmarkdownRevision + """
 depends:patches/wallet-engine.patch
 win:
     SET "RUSTUP_HOME=%THIRDPARTY_DIR%\\rust\\rustup"
@@ -2111,7 +2112,7 @@ win:
     copy ..\\tmath\\include\\tmath.h out\\include\\tmath\\tmath.h
     xcopy /E /I /Y /Q ..\\tmath\\replay out\\include\\tmath
     copy ..\\tmarkdown\\include\\tmarkdown.h out\\include\\tmarkdown\\tmarkdown.h
-    cargo run --manifest-path ..\\wallet-engine\\bindgen\\cpp\\bindgen\\Cargo.toml --locked -- ^
+    cargo run --manifest-path ..\\wallet-engine\\bindgen\\cpp\\bindgen\\Cargo.toml -- ^
         --library --out-dir out\\include\\wallet_engine ^
         target\\%RUST_TARGET%\\release\\tdesktop_rust.dll
     move out\\include\\wallet_engine\\wallet_engine.cpp out\\src\\wallet_engine\\wallet_engine.cpp
@@ -2155,7 +2156,7 @@ mac:
     cp ../tmath/include/tmath.h $USED_PREFIX/include/tmath/
     cp -R ../tmath/replay/. $USED_PREFIX/include/tmath/
     cp ../tmarkdown/include/tmarkdown.h $USED_PREFIX/include/tmarkdown/
-    cargo run --manifest-path ../wallet-engine/bindgen/cpp/bindgen/Cargo.toml --locked -- \\
+    cargo run --manifest-path ../wallet-engine/bindgen/cpp/bindgen/Cargo.toml -- \\
         --library --out-dir $USED_PREFIX/include/wallet_engine \\
         target/aarch64-apple-darwin/release/libtdesktop_rust.dylib
     mv $USED_PREFIX/include/wallet_engine/wallet_engine.cpp $USED_PREFIX/src/wallet_engine/wallet_engine.cpp

@@ -171,11 +171,12 @@ jobs:
           )
 
       - name: Free up intermediate disk space
+        if: always()
         shell: bash
         run: bash "$TBUILD/$REPO_NAME/Telegram/build/prune_libraries.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
 
       - name: Save Libraries Cache Immediately
-        if: success()
+        if: always()
         uses: actions/cache/save@v4
         with:
           path: |
@@ -187,7 +188,7 @@ jobs:
           key: ${{ runner.OS }}-x64-libs-v4-${{ env.CACHE_KEY }}
 
       - name: Save Qt6 Cache Immediately
-        if: success()
+        if: always()
         uses: actions/cache/save@v4
         with:
           path: |
@@ -217,7 +218,7 @@ jobs:
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=OFF
 
-          powershell -NoProfile -Command "$n = [int]$env:GITHUB_RUN_NUMBER + 107; Set-Content -Path '%TBUILD%\%REPO_NAME%\Telegram\SourceFiles\ayu\features\mediatok\mediatok_win_build.h' -Value ('#pragma once' + [Environment]::NewLine + '#define MEDIATOK_WIN_BUILD_NUMBER ' + $n)"
+          powershell -NoProfile -Command "$n = [int]$env:GITHUB_RUN_NUMBER + 106; Set-Content -Path '%TBUILD%\%REPO_NAME%\Telegram\SourceFiles\ayu\features\mediatok\mediatok_win_build.h' -Value ('#pragma once' + [Environment]::NewLine + '#define MEDIATOK_WIN_BUILD_NUMBER ' + $n)"
           cmake --build ..\out --config %BUILD_CONFIG% --target Telegram --parallel
 
       - name: Prepare Artifact
@@ -242,7 +243,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $buildNum = [int]$env:GITHUB_RUN_NUMBER + 107
+          $buildNum = [int]$env:GITHUB_RUN_NUMBER + 106
           $tag = "win-release-$buildNum"
           $zipPath = "$env:RUNNER_TEMP\MediaTok-win64-Release.zip"
           Compress-Archive -Path "artifact\*" -DestinationPath $zipPath -Force
