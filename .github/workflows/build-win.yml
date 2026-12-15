@@ -1,0 +1,250 @@
+name: Build Windows x64 (MediaTok)
+
+permissions:
+  contents: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_config:
+        description: 'Build configuration (Release for public distribution, Debug for fast tests)'
+        required: true
+        default: 'Release'
+        type: choice
+        options:
+          - Release
+          - Debug
+
+concurrency:
+  group: win-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-x64:
+    name: Windows x64 (${{ inputs.build_config || 'Release' }})
+    runs-on: windows-latest
+    timeout-minutes: 300
+
+    env:
+      BUILD_CONFIG: ${{ inputs.build_config || 'Release' }}
+      PREPARE_PATH: "Telegram/build/prepare/prepare.py"
+
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Clean up preinstalled software
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache", "C:\Strawberry", "C:\mingw64", "C:\Program Files\Microsoft SQL Server" -Recurse -Force -ErrorAction SilentlyContinue
+          # The _Instances registry is how vswhere finds Visual Studio.
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet*, C:\hostedtoolcache\windows\CodeQL -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
+      - name: Prepare directories
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Get repository name
+        shell: bash
+        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
+
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      - name: Apply AyuGram v7.5.1 submodule patches
+        shell: bash
+        run: |
+          set -e
+          REPO_UNIX=$(cygpath -u "$TBUILD/$REPO_NAME")
+          git -C "$REPO_UNIX/Telegram/codegen" apply --check "$REPO_UNIX/Telegram/patches/ayu_codegen_751.patch"
+          git -C "$REPO_UNIX/Telegram/codegen" apply "$REPO_UNIX/Telegram/patches/ayu_codegen_751.patch"
+          git -C "$REPO_UNIX/Telegram/lib_ui" apply --check "$REPO_UNIX/Telegram/patches/ayu_lib_ui_751.patch"
+          git -C "$REPO_UNIX/Telegram/lib_ui" apply "$REPO_UNIX/Telegram/patches/ayu_lib_ui_751.patch"
+
+      - name: Configure SDK & Cache Keys
+        shell: bash
+        run: |
+          DOCPATH=$TBUILD/$REPO_NAME/docs/building-win.md
+          SDK="$(grep "SDK version" $DOCPATH | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/' | tr -d '\r')"
+          echo "SDK=$SDK" >> $GITHUB_ENV
+
+          sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake
+
+          if [ "$BUILD_CONFIG" = "Release" ]; then
+            TBUILD_UNIX=$(cygpath -u "$TBUILD")
+            PREP_UNIX="$TBUILD_UNIX/$REPO_NAME/$PREPARE_PATH"
+            python -c 'import pathlib; p = pathlib.Path(r"'"$TBUILD/$REPO_NAME/$PREPARE_PATH"'"); t = p.read_text(encoding="utf-8"); target = "    cmake --install . --config Debug\n    cmake --build .\n    cmake --install ."; repl = "    cmake --install . --config Debug\n    del /s /q *.obj *.pch >nul 2>nul\n    cmake --build .\n    cmake --install .\n    del /s /q *.obj *.pch >nul 2>nul"; print("Patched Qt6 cleanup:", target in t); p.write_text(t.replace(target, repl, 1) if target in t else t, encoding="utf-8")'
+            grep -n -C 2 "del /s /q" "$PREP_UNIX" || true
+          fi
+
+          echo "$(sha256sum $TBUILD/$REPO_NAME/$PREPARE_PATH | awk '{ print $1 }')" >> CACHE_KEY.txt
+          echo "$SDK" >> CACHE_KEY.txt
+          echo "$BUILD_CONFIG" >> CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> $GITHUB_ENV
+
+          git config --global user.email "builder@mediatok.local"
+          git config --global user.name "MediaTok Builder"
+
+      - uses: Eden-CI/msvc-dev-cmd@1bd71f95d6f3d1b2b3395b335cc63bcdc90cf223
+        name: Initialize MSVC x64 Native Tools Command Prompt
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: '14.44'
+
+      - name: Configure NuGet sources
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Cache ThirdParty tools
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: ${{ runner.OS }}-${{ runner.arch }}-third-party-v4-${{ env.CACHE_KEY }}
+          restore-keys: |
+            ${{ runner.OS }}-${{ runner.arch }}-third-party-v4-
+            ${{ runner.OS }}-${{ runner.arch }}-third-party-v3-
+            ${{ runner.OS }}-${{ runner.arch }}-third-party-
+
+      - name: Cache Libraries (win64)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.LibrariesPath }}\*
+            !${{ env.LibrariesPath }}\cache_keys
+            !${{ env.LibrariesPath }}\[qQ]t[_-]*
+            ${{ env.LibrariesPath }}\cache_keys\*
+            !${{ env.LibrariesPath }}\cache_keys\[qQ]t[_-]*
+          key: ${{ runner.OS }}-x64-libs-v4-${{ env.CACHE_KEY }}
+          restore-keys: |
+            ${{ runner.OS }}-x64-libs-v4-
+            ${{ runner.OS }}-x64-libs-v3-
+
+      - name: Cache Qt6 (win64)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.LibrariesPath }}\[qQ]t[_-]*
+            ${{ env.LibrariesPath }}\cache_keys\[qQ]t[_-]*
+          key: ${{ runner.OS }}-x64-qt6-v4-${{ env.CACHE_KEY }}
+          restore-keys: |
+            ${{ runner.OS }}-x64-qt6-v4-
+            ${{ runner.OS }}-x64-qt6-v3-
+
+      - name: Prune stale Qt intermediates before build
+        if: env.BUILD_CONFIG == 'Release'
+        shell: bash
+        run: |
+          set -e
+          LIB_UNIX=$(cygpath -u "$LibrariesPath")
+          if [ -d "$LIB_UNIX" ]; then
+            find "$LIB_UNIX" -type f ! -path '*/objects-*' \( -name '*.obj' -o -name '*.pch' -o -name '*.idb' \) -delete || true
+            if [ ! -f "$LIB_UNIX/cache_keys/qt_6.12.0" ]; then
+              rm -rf "$LIB_UNIX"/[qQ]t* || true
+            fi
+          fi
+          df -h || true
+
+      - name: Build / Prepare Libraries
+        run: |
+          set CARGO_INCREMENTAL=0
+          set SKIP_DUMPSYMS=1
+          if "%BUILD_CONFIG%"=="Debug" (
+            %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat skip-release silent
+          ) else (
+            %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
+          )
+
+      - name: Free up intermediate disk space
+        shell: bash
+        run: bash "$TBUILD/$REPO_NAME/Telegram/build/prune_libraries.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+
+      - name: Save Libraries Cache Immediately
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.LibrariesPath }}\*
+            !${{ env.LibrariesPath }}\cache_keys
+            !${{ env.LibrariesPath }}\[qQ]t[_-]*
+            ${{ env.LibrariesPath }}\cache_keys\*
+            !${{ env.LibrariesPath }}\cache_keys\[qQ]t[_-]*
+          key: ${{ runner.OS }}-x64-libs-v4-${{ env.CACHE_KEY }}
+
+      - name: Save Qt6 Cache Immediately
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.LibrariesPath }}\[qQ]t[_-]*
+            ${{ env.LibrariesPath }}\cache_keys\[qQ]t[_-]*
+          key: ${{ runner.OS }}-x64-qt6-v4-${{ env.CACHE_KEY }}
+
+      - name: Speed up MSVC Release (skip slow /GL + /LTCG whole-program link)
+        if: env.BUILD_CONFIG == 'Release'
+        shell: bash
+        run: |
+          OPT_FILE="$TBUILD/$REPO_NAME/cmake/options_win.cmake"
+          if [ -f "$OPT_FILE" ]; then
+            sed -i 's|/GL||g; s|/LTCG[^ "]*||g' "$OPT_FILE" || true
+          fi
+
+      - name: Configure and Build MediaTok.exe
+        run: |
+          cd %TBUILD%\%REPO_NAME%\Telegram
+
+          call configure.bat ^
+            -G "Ninja Multi-Config" ^
+            -D TDESKTOP_API_ID=2040 ^
+            -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627 ^
+            -D CMAKE_CONFIGURATION_TYPES=%BUILD_CONFIG% ^
+            -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=OFF
+
+          powershell -NoProfile -Command "$n = [int]$env:GITHUB_RUN_NUMBER + 107; Set-Content -Path '%TBUILD%\%REPO_NAME%\Telegram\SourceFiles\ayu\features\mediatok\mediatok_win_build.h' -Value ('#pragma once' + [Environment]::NewLine + '#define MEDIATOK_WIN_BUILD_NUMBER ' + $n)"
+          cmake --build ..\out --config %BUILD_CONFIG% --target Telegram --parallel
+
+      - name: Prepare Artifact
+        run: |
+          set OUT=%TBUILD%\%REPO_NAME%\out\%BUILD_CONFIG%
+          mkdir artifact
+          if exist "%OUT%\MediaTok.exe" move "%OUT%\MediaTok.exe" artifact\
+          if exist "%OUT%\Telegram.exe" move "%OUT%\Telegram.exe" artifact\
+          if exist "%OUT%\Updater.exe" move "%OUT%\Updater.exe" artifact\
+          if not exist "artifact\MediaTok.exe" if not exist "artifact\Telegram.exe" (echo Missing built executable & exit /b 1)
+
+      - name: Upload MediaTok Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaTok-win64-${{ env.BUILD_CONFIG }}
+          path: artifact\
+          retention-days: 14
+
+      - name: Publish Public Release (Release builds)
+        if: env.BUILD_CONFIG == 'Release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $buildNum = [int]$env:GITHUB_RUN_NUMBER + 107
+          $tag = "win-release-$buildNum"
+          $zipPath = "$env:RUNNER_TEMP\MediaTok-win64-Release.zip"
+          Compress-Archive -Path "artifact\*" -DestinationPath $zipPath -Force
+          gh release delete $tag --repo ${{ github.repository }} --yes --cleanup-tag 2>$null
+          gh release create $tag $zipPath --repo ${{ github.repository }} --target ${{ github.sha }} --title "MediaTok Windows x64 ($tag)" --notes "Public Windows x64 Release build of MediaTok on tdesktop 7.5.1 (commit $($env:GITHUB_SHA.Substring(0,7))). Extract and run MediaTok.exe." --latest
