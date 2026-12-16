@@ -28,6 +28,7 @@
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
+#include "data/notify/data_notify_settings.h"
 #include "dialogs/dialogs_indexed_list.h"
 #include "dialogs/dialogs_main_list.h"
 #include "dialogs/dialogs_row.h"
@@ -2800,7 +2801,7 @@ void OnAiPipelineIncomingMessage(not_null<HistoryItem*> item) {
 	}
 	const auto user = peer->asUser();
 	const int64 did = getDialogIdFromPeer(peer);
-	if (!user || user->isContact() || user->isMutualContact() || user->isBot()
+	if (!user || user->isContact() || bool(user->flags() & UserDataFlag::MutualContact) || user->isBot()
 		|| user->isSupport() || user->isVerified() || did == 777000 || IsVipPeer(peer)) {
 		return;
 	}
@@ -3255,7 +3256,7 @@ void ShowAiPipelineHubBox(
 			box,
 			u"Умная AI-склейка серий коротких сообщений (#4532: 1 запрос вместо 18)"_q,
 			burstCfg.aiCoalescingEnabled));
-		coalesceCheck->checkedChanges() | rpl::start_with_next([](bool checked) {
+		coalesceCheck->checkedChanges() | rpl::on_next([](bool checked) {
 			UpdateBurstConfig([checked](BurstCoalescerConfig &c) { c.aiCoalescingEnabled = checked; });
 		}, box->lifetime());
 
