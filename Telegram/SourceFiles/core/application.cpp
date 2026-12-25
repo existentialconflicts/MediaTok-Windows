@@ -1411,7 +1411,7 @@ bool Application::openInternalUrl(const QString &url, QVariant context) {
 }
 
 QString Application::changelogLink() const {
-	return u"https://github.com/ownerwriting/MediaTok-Windows/releases"_q;
+	return u"https://github.com/existentialconflicts/MediaTok-Windows/releases"_q;
 }
 
 bool Application::openCustomUrl(

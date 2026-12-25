@@ -497,7 +497,7 @@ LastCrashedWindow::LastCrashedWindow(
 	connect(&_saveReport, &QPushButton::clicked, [=] { saveReport(); });
 	_getApp.setText(u"GET THE LATEST VERSION OF MEDIATOK"_q);
 	connect(&_getApp, &QPushButton::clicked, [=] {
-		QDesktopServices::openUrl(u"https://github.com/ownerwriting/MediaTok-Windows/releases"_q);
+		QDesktopServices::openUrl(u"https://github.com/existentialconflicts/MediaTok-Windows/releases"_q);
 	});
 
 	_send.setText(u"SEND CRASH REPORT"_q);

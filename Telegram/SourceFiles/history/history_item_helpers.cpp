@@ -1480,7 +1480,7 @@ bool CanHoldItemNotification(not_null<const HistoryItem*> item) {
 }
 
 [[nodiscard]] TextWithEntities UnsupportedMessageText() {
-	const auto siteLink = u"https://github.com/ownerwriting/MediaTok-Windows"_q;
+	const auto siteLink = u"https://github.com/existentialconflicts/MediaTok-Windows"_q;
 	auto result = TextWithEntities{
 		tr::lng_message_unsupported(tr::now, lt_link, siteLink).replace("Telegram", "MediaTok")
 	};

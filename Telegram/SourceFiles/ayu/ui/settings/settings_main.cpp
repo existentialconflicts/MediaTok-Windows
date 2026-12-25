@@ -192,7 +192,7 @@ void BuildLinks(SectionBuilder &builder) {
 		.label = rpl::single(QString("GitHub")),
 		.onClick = [=] {
 			QDesktopServices::openUrl(
-				QString("https://github.com/ownerwriting/MediaTok-Windows"));
+				QString("https://github.com/existentialconflicts/MediaTok-Windows"));
 		},
 	});
 	builder.addButton({
@@ -202,7 +202,7 @@ void BuildLinks(SectionBuilder &builder) {
 		.label = rpl::single(QString("Releases")),
 		.onClick = [=] {
 			QDesktopServices::openUrl(
-				QString("https://github.com/ownerwriting/MediaTok-Windows/releases"));
+				QString("https://github.com/existentialconflicts/MediaTok-Windows/releases"));
 		},
 	});
 

@@ -385,7 +385,7 @@ void FetchLatestWindowsRelease(
 	};
 
 	const QUrl githubUrl(
-		u"https://api.github.com/repos/ownerwriting/MediaTok-Windows/releases/latest"_q);
+		u"https://api.github.com/repos/existentialconflicts/MediaTok-Windows/releases/latest"_q);
 	const QUrl otaFallbackUrl(
 		u"https://mediatok-ota.ownermediatok.workers.dev/windows/latest.json"_q);
 

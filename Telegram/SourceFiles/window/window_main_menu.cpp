@@ -399,7 +399,7 @@ MainMenu::MainMenu(
 
 	_telegram->setMarkedText(tr::link(
 		u"MediaTok"_q,
-		u"https://github.com/ownerwriting/MediaTok-Windows"_q));
+		u"https://github.com/existentialconflicts/MediaTok-Windows"_q));
 	_telegram->setLinksTrusted();
 	// The canary version is too long for the "Version {version}" form.
 	_version->setMarkedText(
