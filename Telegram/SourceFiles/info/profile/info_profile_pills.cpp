@@ -21,6 +21,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_info.h"
 #include "styles/style_info_profile_top_bar.h"
 
+#include "ayu/features/mediatok/mediatok_features.h"
+
 namespace Info::Profile {
 namespace {
 
@@ -78,13 +80,16 @@ PillsRow::PillsRow(
 	ProfileMusicValue(
 		user
 	) | rpl::on_next([=](DocumentData *document) {
-		if (document) {
+		if (document && !MediaTok::IsProfileElementHidden(u"top_music_pill"_q, user->isSelf())) {
 			music->updateData({ Ui::Text::FormatSongNameFor(document) });
 			music->show();
 		} else {
 			music->hide();
 		}
 	}, _lifetime);
+	if (MediaTok::IsProfileElementHidden(u"top_balance_pill"_q, user->isSelf())) {
+		balance->hide();
+	}
 
 	// Without the action buttons the row fits the gap below the status.
 	if (underButtons) {

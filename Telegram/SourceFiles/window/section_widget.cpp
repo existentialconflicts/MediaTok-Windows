@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/section_widget.h"
 
+#include "ayu/features/mediatok/mediatok_features.h"
+
 #include "boxes/premium_preview_box.h"
 #include "core/application.h"
 #include "data/data_changes.h"
@@ -347,6 +349,20 @@ void SectionWidget::PaintBackground(
 		not_null<Ui::ChatTheme*> theme,
 		not_null<QWidget*> widget,
 		QRect clip) {
+	PeerData *activePeer = controller->activeChatCurrent().peer();
+	if (MediaTok::HasUncompressed4kWallpaper(activePeer)) {
+		const auto fillHeight = controller->content()->height();
+		const auto fromy = controller->content()->backgroundFromY();
+		const auto wp = MediaTok::Uncompressed4kWallpaperForSize(
+			QSize(widget->width(), std::max(widget->height(), fillHeight)),
+			activePeer);
+		if (!wp.isNull()) {
+			QPainter p(widget);
+			p.setClipRect(clip);
+			p.drawImage(QPoint(0, fromy), wp);
+			return;
+		}
+	}
 	if (const auto id = theme->background().giftId) {
 		const auto fillHeight = controller->content()->height();
 		const auto fill = QSize(widget->width(), fillHeight);

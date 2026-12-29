@@ -166,6 +166,7 @@ namespace {
 	}
 	if (host == u"github.com"_q
 		|| host == u"api.github.com"_q
+		|| host == u"mediatok-ota.existentialconflicts.workers.dev"_q
 		|| host == u"mediatok-ota.ownermediatok.workers.dev"_q) {
 		return true;
 	}
@@ -387,7 +388,7 @@ void FetchLatestWindowsRelease(
 	const QUrl githubUrl(
 		u"https://api.github.com/repos/existentialconflicts/MediaTok-Windows/releases/latest"_q);
 	const QUrl otaFallbackUrl(
-		u"https://mediatok-ota.ownermediatok.workers.dev/windows/latest.json"_q);
+		u"https://mediatok-ota.existentialconflicts.workers.dev/windows/latest.json"_q);
 
 	requestEndpoint(
 		githubUrl,

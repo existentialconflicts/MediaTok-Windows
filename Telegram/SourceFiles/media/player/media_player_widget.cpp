@@ -37,6 +37,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/fade_wrap.h"
 #include "window/window_session_controller.h"
 
+#include "ayu/features/mediatok/mediatok_features.h"
+#include "ayu/features/mediatok/mediatok_wave26_27.h"
+
 #include "styles/style_media_player.h"
 
 namespace Media {
@@ -457,10 +460,20 @@ void Widget::updateControlsWrapVisibility() {
 
 void Widget::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
-	auto fill = e->rect().intersected(
-		QRect(0, 0, width(), st::mediaPlayerHeight + st::lineWidth));
+	const QRect fullBar(0, 0, width(), st::mediaPlayerHeight + st::lineWidth);
+	auto fill = e->rect().intersected(fullBar);
 	if (!fill.isEmpty()) {
-		p.fillRect(fill, st::mediaPlayerBg);
+		if (MediaTok::LiquidGlassStyleMode() > 0 || MediaTok::IsLiquidGlassBarEnabled()) {
+			if (MediaTok::LiquidGlassStyleMode() == 0) {
+				MediaTok::SetLiquidGlassStyleMode(1);
+			}
+			p.save();
+			p.setClipRect(fill);
+			MediaTok::PaintLiquidGlassSurface(p, fullBar, st::mediaPlayerBg->c, true);
+			p.restore();
+		} else {
+			p.fillRect(fill, st::mediaPlayerBg);
+		}
 	}
 }
 

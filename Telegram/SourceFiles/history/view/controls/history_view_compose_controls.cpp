@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_compose_controls.h"
 
+#include "ayu/features/mediatok/mediatok_features.h"
+
 #include "api/api_chat_participants.h"
 #include "api/api_compose_with_ai.h"
 #include "api/api_forward_reply.h"
@@ -6829,8 +6831,29 @@ TextWithEntities ComposeControls::prepareTextForEditMsg() const {
 }
 
 void ComposeControls::checkCharsLimitation() {
-	if (!_history || !isEditingMessage()) {
+	if (!_history) {
 		_charsLimitation = nullptr;
+		return;
+	}
+	if (!isEditingMessage()) {
+		if (!MediaTok::ComposerCharCounterEnabled()) {
+			_charsLimitation = nullptr;
+			return;
+		}
+		const int chars = Ui::ComputeFieldCharacterCount(_field);
+		if (chars <= 0) {
+			_charsLimitation = nullptr;
+			return;
+		}
+		if (!_charsLimitation) {
+			using namespace Controls;
+			_charsLimitation = base::make_unique_q<CharactersLimitLabel>(
+				_wrap.get(),
+				_send.get(),
+				style::al_bottom);
+			_charsLimitation->show();
+		}
+		_charsLimitation->setLeft(-chars);
 		return;
 	}
 	const auto item = _history->owner().message(_header->editMsgId());

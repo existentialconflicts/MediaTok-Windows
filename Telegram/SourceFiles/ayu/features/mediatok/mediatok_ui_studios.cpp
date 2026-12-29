@@ -46,6 +46,8 @@
 #include "history/history_item_components.h"
 #include "history/view/history_view_element.h"
 #include "lang/lang_keys.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
 #include "main/main_session.h"
 #include "media/media_video_frames.h"
 #include "storage/localimageloader.h"
@@ -70,7 +72,9 @@
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/vertical_layout.h"
+#include "window/themes/window_theme.h"
 #include "window/window_adaptive.h"
+#include "window/window_controller.h"
 #include "window/window_session_controller.h"
 
 #include <QtCore/QBuffer>
@@ -254,16 +258,52 @@ void RepaintAllTopLevelWidgets() {
 
 struct CheckmarkCacheState {
 	bool loaded = false;
-	int mode = 0; // 0 = default, 1 = minimal dot, 2 = custom_png, 3 = emoji
+	int mode = 0; // 0 = classic, 1 = minimal dot, 2 = custom_png, 3 = unicode/emoji, 4 = telegram custom emoji
 	QImage deliveredImg;
 	QImage readImg;
-	QString deliveredEmoji = u"✓"_q;
-	QString readEmoji = u"🔥"_q;
+	QString deliveredEmoji = u"○"_q;
+	QString readEmoji = u"●"_q;
+	QString deliveredHex;
+	QString readHex;
+	DocumentId deliveredDocId = 0;
+	DocumentId readDocId = 0;
 };
 
 CheckmarkCacheState &CheckmarksCache() {
 	static CheckmarkCacheState state;
 	return state;
+}
+
+[[nodiscard]] std::optional<QColor> ParseHexColorString(const QString &raw) {
+	auto s = raw.trimmed();
+	if (s.isEmpty()) {
+		return std::nullopt;
+	}
+	if (!s.startsWith('#')) {
+		s.prepend('#');
+	}
+	static const QRegularExpression kHexRe(u"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"_q);
+	if (!kHexRe.match(s).hasMatch()) {
+		return std::nullopt;
+	}
+	QColor c(s);
+	return c.isValid() ? std::make_optional(c) : std::nullopt;
+}
+
+[[nodiscard]] QColor EnsureContrastForTheme(const QColor &raw, const QColor &fallback) {
+	if (!raw.isValid()) {
+		return fallback;
+	}
+	const QColor bg = st::windowBg->c;
+	const bool darkTheme = (bg.red() * 299 + bg.green() * 587 + bg.blue() * 114) < 128000;
+	const int lum = (raw.red() * 299 + raw.green() * 587 + raw.blue() * 114) / 1000;
+	if (darkTheme && lum < 55) {
+		return raw.lighter(210);
+	}
+	if (!darkTheme && lum > 205) {
+		return raw.darker(190);
+	}
+	return raw;
 }
 
 void ReloadCheckmarksCache() {
@@ -277,13 +317,23 @@ void ReloadCheckmarksCache() {
 		s.mode = 2;
 	} else if (modeStr == u"emoji"_q) {
 		s.mode = 3;
+	} else if (modeStr == u"custom_emoji"_q) {
+		s.mode = 4;
 	} else {
 		s.mode = 0;
 	}
 	const auto dEmoji = obj.value(u"delivered_emoji"_q).toString().trimmed();
 	const auto rEmoji = obj.value(u"read_emoji"_q).toString().trimmed();
-	s.deliveredEmoji = dEmoji.isEmpty() ? u"✓"_q : dEmoji;
-	s.readEmoji = rEmoji.isEmpty() ? u"🔥"_q : rEmoji;
+	s.deliveredEmoji = dEmoji.isEmpty() ? u"○"_q : dEmoji;
+	s.readEmoji = rEmoji.isEmpty() ? u"●"_q : rEmoji;
+	s.deliveredHex = obj.value(u"delivered_hex"_q).toString().trimmed();
+	s.readHex = obj.value(u"read_hex"_q).toString().trimmed();
+	bool okD = false;
+	bool okR = false;
+	const uint64 dDoc = obj.value(u"delivered_doc_id"_q).toString().toULongLong(&okD);
+	const uint64 rDoc = obj.value(u"read_doc_id"_q).toString().toULongLong(&okR);
+	s.deliveredDocId = (okD && dDoc != 0) ? DocumentId(dDoc) : DocumentId(0);
+	s.readDocId = (okR && rDoc != 0) ? DocumentId(rDoc) : DocumentId(0);
 	auto loadImg = [](const QString &path) -> QImage {
 		if (!QFileInfo::exists(path)) {
 			return {};
@@ -303,21 +353,42 @@ void EnsureCheckmarksLoaded() {
 	}
 }
 
+void PersistCheckmarksState() {
+	EnsureCheckmarksLoaded();
+	const auto &s = CheckmarksCache();
+	QJsonObject obj;
+	obj.insert(
+		u"mode"_q,
+		s.mode == 1 ? u"minimal"_q
+		: s.mode == 2 ? u"custom_png"_q
+		: s.mode == 3 ? u"emoji"_q
+		: s.mode == 4 ? u"custom_emoji"_q
+		: u"default"_q);
+	obj.insert(u"delivered_emoji"_q, s.deliveredEmoji);
+	obj.insert(u"read_emoji"_q, s.readEmoji);
+	obj.insert(u"delivered_hex"_q, s.deliveredHex);
+	obj.insert(u"read_hex"_q, s.readHex);
+	obj.insert(u"delivered_doc_id"_q, QString::number(uint64(s.deliveredDocId)));
+	obj.insert(u"read_doc_id"_q, QString::number(uint64(s.readDocId)));
+	WriteJsonAtomic(CheckmarksConfigPath(), obj);
+	RepaintAllTopLevelWidgets();
+}
+
 void SaveCheckmarksConfig(int mode, const QString &deliveredEmoji, const QString &readEmoji) {
 	EnsureCheckmarksLoaded();
-	const int clamped = std::clamp(mode, 0, 3);
+	const int clamped = std::clamp(mode, 0, 4);
 	auto &s = CheckmarksCache();
 	s.mode = clamped;
 	auto safeTruncate = [](const QString &raw, int maxUnits) -> QString {
-		QString s = raw.trimmed();
-		if (s.size() <= maxUnits) {
-			return s;
+		QString str = raw.trimmed();
+		if (str.size() <= maxUnits) {
+			return str;
 		}
 		int cut = maxUnits;
-		if (cut > 0 && s.at(cut - 1).isHighSurrogate()) {
+		if (cut > 0 && str.at(cut - 1).isHighSurrogate()) {
 			--cut;
 		}
-		return s.left(cut);
+		return str.left(cut);
 	};
 	if (!deliveredEmoji.trimmed().isEmpty()) {
 		s.deliveredEmoji = safeTruncate(deliveredEmoji, 8);
@@ -325,23 +396,30 @@ void SaveCheckmarksConfig(int mode, const QString &deliveredEmoji, const QString
 	if (!readEmoji.trimmed().isEmpty()) {
 		s.readEmoji = safeTruncate(readEmoji, 8);
 	}
-	QJsonObject obj;
-	obj.insert(
-		u"mode"_q,
-		clamped == 1 ? u"minimal"_q
-		: clamped == 2 ? u"custom_png"_q
-		: clamped == 3 ? u"emoji"_q
-		: u"default"_q);
-	obj.insert(u"delivered_emoji"_q, s.deliveredEmoji);
-	obj.insert(u"read_emoji"_q, s.readEmoji);
-	WriteJsonAtomic(CheckmarksConfigPath(), obj);
-	RepaintAllTopLevelWidgets();
+	PersistCheckmarksState();
 }
 
 void SaveCheckmarksMode(int mode) {
 	EnsureCheckmarksLoaded();
-	const auto &s = CheckmarksCache();
-	SaveCheckmarksConfig(mode, s.deliveredEmoji, s.readEmoji);
+	CheckmarksCache().mode = std::clamp(mode, 0, 4);
+	PersistCheckmarksState();
+}
+
+[[nodiscard]] Main::Session *ResolveFallbackSession() {
+	if (!Core::IsAppLaunched()) {
+		return nullptr;
+	}
+	if (const auto active = Core::App().activeWindow()) {
+		if (const auto ctrl = active->sessionController()) {
+			return &ctrl->session();
+		}
+	}
+	for (const auto &acc : Core::App().domain().orderedAccounts()) {
+		if (acc->sessionExists()) {
+			return &acc->session();
+		}
+	}
+	return nullptr;
 }
 
 void DrawClassicCheckmarkPreview(
@@ -715,26 +793,42 @@ QString CheckmarkStyleSummary() {
 	EnsureCheckmarksLoaded();
 	const auto &s = CheckmarksCache();
 	if (s.mode == 1) {
-		return u"Точка (●)"_q;
+		return u"Минимал-точка"_q;
 	}
 	if (s.mode == 2) {
 		return u"Свои PNG"_q;
 	}
 	if (s.mode == 3) {
-		return u"Эмодзи (%1 / %2)"_q.arg(s.deliveredEmoji, s.readEmoji);
+		return u"Символы (%1 / %2)"_q.arg(s.deliveredEmoji, s.readEmoji);
 	}
-	return u"Классика (✓✓)"_q;
+	if (s.mode == 4) {
+		return u"Custom Emoji"_q;
+	}
+	if (!s.deliveredHex.isEmpty() || !s.readHex.isEmpty()) {
+		return u"Классика (свой цвет)"_q;
+	}
+	return u"Классика"_q;
 }
 
 bool PaintCustomCheckmark(
 		QPainter &p,
 		const QRect &rect,
 		bool isRead,
-		const QColor &color) {
+		const QColor &color,
+		Main::Session *session) {
 	EnsureCheckmarksLoaded();
 	const auto &s = CheckmarksCache();
+	const auto customOpt = ParseHexColorString(isRead ? s.readHex : s.deliveredHex);
+	const QColor effectiveColor = customOpt
+		? EnsureContrastForTheme(*customOpt, color)
+		: color;
+
 	if (s.mode == 0) {
-		return false;
+		if (!customOpt) {
+			return false;
+		}
+		DrawClassicCheckmarkPreview(p, rect, isRead, effectiveColor);
+		return true;
 	}
 	if (s.mode == 1) {
 		p.save();
@@ -744,14 +838,14 @@ bool PaintCustomCheckmark(
 			rect.y() + rect.height() * 0.5);
 		if (isRead) {
 			p.setPen(Qt::NoPen);
-			p.setBrush(color);
-			p.drawEllipse(center, 3.5, 3.5);
+			p.setBrush(effectiveColor);
+			p.drawEllipse(center, 3.6, 3.6);
 		} else {
-			QColor ringColor = color;
-			ringColor.setAlphaF(std::min(1.0, ringColor.alphaF() * 0.85));
-			p.setPen(QPen(ringColor, 1.4));
+			QColor ringColor = effectiveColor;
+			ringColor.setAlphaF(std::min(1.0, ringColor.alphaF() * 0.9));
+			p.setPen(QPen(ringColor, 1.5));
 			p.setBrush(Qt::NoBrush);
-			p.drawEllipse(center, 3.1, 3.1);
+			p.drawEllipse(center, 3.2, 3.2);
 		}
 		p.restore();
 		return true;
@@ -790,9 +884,104 @@ bool PaintCustomCheckmark(
 		QFont emojiFont(u"Segoe UI Emoji"_q);
 		emojiFont.setPixelSize(std::clamp(std::min(rect.width(), rect.height()) - 2, 10, 14));
 		p.setFont(emojiFont);
-		p.setPen(color);
+		p.setPen(effectiveColor);
 		p.drawText(rect, Qt::AlignCenter, glyph);
 		p.restore();
+		return true;
+	}
+	if (s.mode == 4) {
+		const DocumentId docId = isRead ? s.readDocId : s.deliveredDocId;
+		if (docId == 0) {
+			DrawClassicCheckmarkPreview(p, rect, isRead, effectiveColor);
+			return true;
+		}
+		Main::Session *activeSession = session ? session : ResolveFallbackSession();
+		if (!activeSession) {
+			DrawClassicCheckmarkPreview(p, rect, isRead, effectiveColor);
+			return true;
+		}
+		struct SessionEmojiCache {
+			Main::Session *session = nullptr;
+			std::unordered_map<uint64, std::unique_ptr<Ui::Text::CustomEmoji>> map;
+		};
+		static std::vector<std::shared_ptr<SessionEmojiCache>> caches;
+		std::shared_ptr<SessionEmojiCache> bucket;
+		for (const auto &entry : caches) {
+			if (entry->session == activeSession) {
+				bucket = entry;
+				break;
+			}
+		}
+		if (!bucket) {
+			bucket = std::make_shared<SessionEmojiCache>();
+			bucket->session = activeSession;
+			caches.push_back(bucket);
+			activeSession->lifetime().add([activeSession] {
+				caches.erase(
+					std::remove_if(
+						caches.begin(),
+						caches.end(),
+						[activeSession](const std::shared_ptr<SessionEmojiCache> &e) {
+							return e->session == activeSession;
+						}),
+					caches.end());
+			});
+		}
+		auto it = bucket->map.find(uint64(docId));
+		if (it == bucket->map.end()) {
+			if (bucket->map.size() > 32) {
+				bucket->map.clear();
+			}
+			auto created = activeSession->data().customEmojiManager().create(
+				docId,
+				[] { RepaintAllTopLevelWidgets(); },
+				Data::CustomEmojiSizeTag::Small);
+			it = bucket->map.emplace(uint64(docId), std::move(created)).first;
+		}
+		if (!it->second) {
+			DrawClassicCheckmarkPreview(p, rect, isRead, effectiveColor);
+			return true;
+		}
+		const int side = std::clamp(std::min(rect.width(), rect.height()), 12, 16);
+		const auto framePx = std::max(
+			1,
+			Data::FrameSizeFromTag(Data::CustomEmojiSizeTag::Small) / style::DevicePixelRatio());
+		const double sc = double(side) / double(framePx);
+		const double dx = rect.x() + (rect.width() - side) * 0.5;
+		const double dy = rect.y() + (rect.height() - side) * 0.5;
+
+		Painter *asPainter = dynamic_cast<Painter*>(&p);
+		if (asPainter) {
+			asPainter->save();
+			asPainter->translate(dx, dy);
+			asPainter->scale(sc, sc);
+			Ui::Text::CustomEmoji::Context ctx{
+				.textColor = effectiveColor,
+				.now = crl::now(),
+				.paused = false,
+			};
+			it->second->paint(*asPainter, ctx);
+			asPainter->restore();
+		} else {
+			const int dpr = std::max(1, style::DevicePixelRatio());
+			QImage scratch(side * dpr, side * dpr, QImage::Format_ARGB32_Premultiplied);
+			scratch.setDevicePixelRatio(dpr);
+			scratch.fill(Qt::transparent);
+			{
+				Painter sp(&scratch);
+				sp.scale(sc, sc);
+				Ui::Text::CustomEmoji::Context ctx{
+					.textColor = effectiveColor,
+					.now = crl::now(),
+					.paused = false,
+				};
+				it->second->paint(sp, ctx);
+			}
+			p.save();
+			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+			p.drawImage(QPointF(dx, dy), scratch);
+			p.restore();
+		}
 		return true;
 	}
 	return false;
@@ -802,7 +991,7 @@ void ShowCheckmarkStudioBox(not_null<Window::SessionController*> controller) {
 	EnsureCheckmarksLoaded();
 	const auto weakCtrl = base::make_weak(controller);
 	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Галочки прочтения"_q));
+		box->setTitle(rpl::single(u"Стиль галочек прочтения"_q));
 		box->setWidth(st::boxWideWidth);
 
 		const QPointer<Ui::GenericBox> weakBox = box.get();
@@ -817,7 +1006,7 @@ void ShowCheckmarkStudioBox(not_null<Window::SessionController*> controller) {
 			if (!weakPreview) {
 				return;
 			}
-			QPainter p(weakPreview.data());
+			Painter p(weakPreview.data());
 			p.setRenderHints(
 				QPainter::Antialiasing | QPainter::SmoothPixmapTransform,
 				true);
@@ -848,7 +1037,8 @@ void ShowCheckmarkStudioBox(not_null<Window::SessionController*> controller) {
 
 				const QRect iconRect(x + cardW - 30, 38, 18, 16);
 				const QColor fg = st::windowActiveTextFg->c;
-				if (!PaintCustomCheckmark(p, iconRect, isRead, fg)) {
+				Main::Session *sess = weakCtrl.get() ? &weakCtrl.get()->session() : nullptr;
+				if (!PaintCustomCheckmark(p, iconRect, isRead, fg, sess)) {
 					DrawClassicCheckmarkPreview(p, iconRect, isRead, fg);
 				}
 			};
@@ -858,15 +1048,16 @@ void ShowCheckmarkStudioBox(not_null<Window::SessionController*> controller) {
 		}, preview->lifetime());
 
 		Ui::AddSkip(container);
-		Ui::AddSubsectionTitle(container, rpl::single(u"Стиль галочек"_q));
+		Ui::AddSubsectionTitle(container, rpl::single(u"Режим галочек"_q));
 
 		const auto modeGroup = std::make_shared<Ui::RadiobuttonGroup>(
 			CheckmarkStyleMode());
 		const std::pair<int, QString> modes[] = {
-			{ 0, u"Классические (✓✓)"_q },
-			{ 1, u"Минималистичная точка (●)"_q },
-			{ 2, u"Свои PNG (доставлено / прочитано)"_q },
-			{ 3, u"Эмодзи-галочки (👀 / 🔥, 💎 / 👑 и любые свои)"_q },
+			{ 0, u"Классические галочки"_q },
+			{ 1, u"Минималистичная точка"_q },
+			{ 4, u"Telegram Premium / Custom Emoji (адаптируются под светлую и тёмную тему)"_q },
+			{ 3, u"Свои символы (текст / глиф)"_q },
+			{ 2, u"Свои PNG-файлы"_q },
 		};
 		for (const auto &[val, label] : modes) {
 			box->addRow(object_ptr<Ui::Radiobutton>(
@@ -883,21 +1074,281 @@ void ShowCheckmarkStudioBox(not_null<Window::SessionController*> controller) {
 				weakPreview->update();
 			}
 			if (const auto ctrl = weakCtrl.get()) {
-				ctrl->showToast(u"Галочки прочтения: %1"_q.arg(CheckmarkStyleSummary()));
+				ctrl->showToast(u"Стиль галочек: %1"_q.arg(CheckmarkStyleSummary()));
 			}
 		});
 
 		Ui::AddSkip(container);
-		Ui::AddSubsectionTitle(container, rpl::single(u"Эмодзи вместо галочек (быстрые наборы и свои)"_q));
+		Ui::AddSubsectionTitle(container, rpl::single(u"Цвет точки и галочек (#HEX, отдельно для Доставлено и Прочитано)"_q));
+		const auto delivHexField = box->addRow(object_ptr<Ui::InputField>(
+			container,
+			st::defaultInputField,
+			rpl::single(u"#HEX цвет «Доставлено» (пусто = цвет темы)"_q),
+			CheckmarksCache().deliveredHex));
+		const auto readHexField = box->addRow(object_ptr<Ui::InputField>(
+			container,
+			st::defaultInputField,
+			rpl::single(u"#HEX цвет «Прочитано» (пусто = цвет темы)"_q),
+			CheckmarksCache().readHex));
+		const QPointer<Ui::InputField> weakDelivHex = delivHexField;
+		const QPointer<Ui::InputField> weakReadHex = readHexField;
+
+		auto applyColors = [=](const QString &dHex, const QString &rHex) {
+			if (weakDelivHex) weakDelivHex->setText(dHex);
+			if (weakReadHex) weakReadHex->setText(rHex);
+			EnsureCheckmarksLoaded();
+			CheckmarksCache().deliveredHex = dHex.trimmed();
+			CheckmarksCache().readHex = rHex.trimmed();
+			PersistCheckmarksState();
+			if (weakPreview) weakPreview->update();
+			if (const auto ctrl = weakCtrl.get()) {
+				ctrl->showToast(dHex.isEmpty() && rHex.isEmpty()
+					? u"Цвет галочек и точки сброшен к цвету темы"_q
+					: u"Цвет галочек и точки обновлён"_q);
+			}
+		};
+
+		const std::tuple<QString, QString, QString> colorPresets[] = {
+			{ u"Стандартный из темы"_q, QString(), QString() },
+			{ u"Небесный / Изумрудный (#94A3B8 -> #10B981)"_q, u"#94A3B8"_q, u"#10B981"_q },
+			{ u"Серебро / Синий акцент (#9CA3AF -> #3B82F6)"_q, u"#9CA3AF"_q, u"#3B82F6"_q },
+			{ u"Лаванда / Фиолетовый (#A78BFA -> #7C3AED)"_q, u"#A78BFA"_q, u"#7C3AED"_q },
+			{ u"Янтарный / Алый (#FBBF24 -> #EF4444)"_q, u"#FBBF24"_q, u"#EF4444"_q },
+		};
+		for (const auto &[pName, dC, rC] : colorPresets) {
+			container->add(object_ptr<Ui::SettingsButton>(
+				container,
+				rpl::single(pName),
+				st::infoProfileButton))->setClickedCallback([=] {
+				applyColors(dC, rC);
+			});
+		}
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Применить свои #HEX цвета из полей выше"_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			const auto d = weakDelivHex ? weakDelivHex->getLastText().trimmed() : QString();
+			const auto r = weakReadHex ? weakReadHex->getLastText().trimmed() : QString();
+			if (!d.isEmpty() && !ParseHexColorString(d)) {
+				if (const auto ctrl = weakCtrl.get()) ctrl->showToast(u"Неверный #HEX для «Доставлено» (пример: #38BDF8)"_q);
+				return;
+			}
+			if (!r.isEmpty() && !ParseHexColorString(r)) {
+				if (const auto ctrl = weakCtrl.get()) ctrl->showToast(u"Неверный #HEX для «Прочитано» (пример: #10B981)"_q);
+				return;
+			}
+			applyColors(d, r);
+		});
+
+		Ui::AddSkip(container);
+		Ui::AddDivider(container);
+		Ui::AddSkip(container);
+		Ui::AddSubsectionTitle(container, rpl::single(u"Telegram Premium / Custom Emoji вместо галочек"_q));
+		const auto delivDocField = box->addRow(object_ptr<Ui::InputField>(
+			container,
+			st::defaultInputField,
+			rpl::single(u"Вставьте Custom Emoji или DocumentId для «Доставлено»"_q),
+			CheckmarksCache().deliveredDocId != 0
+				? QString::number(uint64(CheckmarksCache().deliveredDocId))
+				: QString()));
+		const auto readDocField = box->addRow(object_ptr<Ui::InputField>(
+			container,
+			st::defaultInputField,
+			rpl::single(u"Вставьте Custom Emoji или DocumentId для «Прочитано»"_q),
+			CheckmarksCache().readDocId != 0
+				? QString::number(uint64(CheckmarksCache().readDocId))
+				: QString()));
+		const QPointer<Ui::InputField> weakDelivDoc = delivDocField;
+		const QPointer<Ui::InputField> weakReadDoc = readDocField;
+
+		auto parseDocFromField = [](QPointer<Ui::InputField> field) -> DocumentId {
+			if (!field) return DocumentId(0);
+			const auto tags = field->getTextWithTags();
+			for (const auto &tag : tags.tags) {
+				if (Ui::InputField::IsCustomEmojiLink(tag.id)) {
+					const auto data = Ui::InputField::CustomEmojiEntityData(tag.id);
+					if (const auto id = Data::ParseCustomEmojiData(data); id != 0) {
+						return id;
+					}
+				}
+			}
+			bool ok = false;
+			const uint64 num = field->getLastText().trimmed().toULongLong(&ok);
+			return (ok && num != 0) ? DocumentId(num) : DocumentId(0);
+		};
+
+		auto openCustomEmojiPicker = [=](bool forRead) {
+			const auto c = weakCtrl.get();
+			if (!c) return;
+			const auto &stickers = c->session().data().stickers();
+			const auto &sets = stickers.sets();
+			auto &statuses = c->session().data().emojiStatuses();
+			statuses.refreshRecent();
+
+			struct Choice {
+				DocumentId id = 0;
+				QString pack;
+			};
+			std::vector<Choice> items;
+			QSet<uint64> seen;
+			for (const auto setId : stickers.emojiSetsOrder()) {
+				const auto it = sets.find(setId);
+				if (it == sets.end()) continue;
+				const auto *set = it->second.get();
+				const auto &list = !set->stickers.empty() ? set->stickers : set->covers;
+				int perPack = 0;
+				for (const auto &doc : list) {
+					if (doc->id != 0 && !seen.contains(uint64(doc->id))) {
+						seen.insert(uint64(doc->id));
+						items.push_back({ doc->id, set->title });
+						if (++perPack >= 14 || items.size() >= 100) break;
+					}
+				}
+				if (items.size() >= 100) break;
+			}
+			for (const auto &st : statuses.list(Data::EmojiStatuses::Type::Recent)) {
+				const auto did = st.documentId ? st.documentId : (st.collectible ? st.collectible->documentId : DocumentId(0));
+				if (did != 0 && !seen.contains(uint64(did))) {
+					seen.insert(uint64(did));
+					items.push_back({ did, u"Недавние"_q });
+					if (items.size() >= 120) break;
+				}
+			}
+			if (items.empty()) {
+				for (const auto setId : stickers.featuredEmojiSetsOrder()) {
+					const auto it = sets.find(setId);
+					if (it == sets.end()) continue;
+					const auto *set = it->second.get();
+					const auto &list = !set->stickers.empty() ? set->stickers : set->covers;
+					int perPack = 0;
+					for (const auto &doc : list) {
+						if (doc->id != 0 && !seen.contains(uint64(doc->id))) {
+							seen.insert(uint64(doc->id));
+							items.push_back({ doc->id, set->title });
+							if (++perPack >= 12 || items.size() >= 80) break;
+						}
+					}
+					if (items.size() >= 80) break;
+				}
+			}
+			if (items.empty()) {
+				c->showToast(u"Откройте панель эмодзи в любом чате или вставьте Custom Emoji прямо в поле выше"_q);
+				return;
+			}
+			c->show(Box([=](not_null<Ui::GenericBox*> ebox) {
+				ebox->setTitle(rpl::single(forRead
+					? u"Выбор Custom Emoji для «Прочитано»"_q
+					: u"Выбор Custom Emoji для «Доставлено»"_q));
+				ebox->setWidth(st::boxWideWidth);
+				int count = 0;
+				for (const auto &ch : items) {
+					if (count >= 80) break;
+					const auto docId = ch.id;
+					const auto label = ch.pack.isEmpty()
+						? u"Custom Emoji #%1"_q.arg(uint64(docId))
+						: u"%1 (#%2)"_q.arg(ch.pack).arg(uint64(docId));
+					const auto rowBtn = ebox->verticalLayout()->add(object_ptr<Ui::SettingsButton>(
+						ebox,
+						rpl::single(label),
+						st::settingsButton));
+					const auto iconW = Ui::CreateChild<Ui::RpWidget>(rowBtn);
+					const QPointer<Ui::RpWidget> weakIcon = iconW;
+					const int side = style::ConvertScale(22);
+					iconW->setAttribute(Qt::WA_TransparentForMouseEvents);
+					iconW->resize(side, side);
+					iconW->show();
+					auto handle = std::make_shared<std::unique_ptr<Ui::Text::CustomEmoji>>(
+						c->session().data().customEmojiManager().create(
+							docId,
+							[=] { if (weakIcon) weakIcon->update(); },
+							Data::CustomEmojiSizeTag::Normal));
+					rowBtn->sizeValue() | rpl::on_next([=, left = st::settingsButton.iconLeft](QSize sz) {
+						if (weakIcon) weakIcon->moveToLeft(left, (sz.height() - side) / 2, sz.width());
+					}, iconW->lifetime());
+					iconW->paintRequest() | rpl::on_next([=] {
+						if (!weakIcon || !handle || !*handle) return;
+						Painter ip(weakIcon.data());
+						const auto framePx = std::max(
+							1,
+							Data::FrameSizeFromTag(Data::CustomEmojiSizeTag::Normal) / style::DevicePixelRatio());
+						const double sc = double(side) / double(framePx);
+						ip.save();
+						ip.scale(sc, sc);
+						(*handle)->paint(ip, Ui::Text::CustomEmoji::Context{
+							.textColor = st::windowFg->c,
+							.now = crl::now(),
+							.paused = false,
+						});
+						ip.restore();
+					}, iconW->lifetime());
+					rowBtn->setClickedCallback([=] {
+						if (forRead) {
+							if (weakReadDoc) weakReadDoc->setText(QString::number(uint64(docId)));
+							CheckmarksCache().readDocId = docId;
+						} else {
+							if (weakDelivDoc) weakDelivDoc->setText(QString::number(uint64(docId)));
+							CheckmarksCache().deliveredDocId = docId;
+						}
+						CheckmarksCache().mode = 4;
+						PersistCheckmarksState();
+						if (weakBox) {
+							modeGroup->setValue(4);
+							if (weakPreview) weakPreview->update();
+						}
+						ebox->closeBox();
+					});
+					++count;
+				}
+				ebox->addButton(tr::lng_cancel(), [=] { ebox->closeBox(); });
+			}));
+		};
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Выбрать Custom Emoji из моих паков для «Доставлено»..."_q),
+			st::infoProfileButton))->setClickedCallback([=] { openCustomEmojiPicker(false); });
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Выбрать Custom Emoji из моих паков для «Прочитано»..."_q),
+			st::infoProfileButton))->setClickedCallback([=] { openCustomEmojiPicker(true); });
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Применить Custom Emoji из полей выше"_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			const auto dDoc = parseDocFromField(weakDelivDoc);
+			const auto rDoc = parseDocFromField(weakReadDoc);
+			if (dDoc == 0 && rDoc == 0) {
+				if (const auto ctrl = weakCtrl.get()) {
+					ctrl->showToast(u"Вставьте Custom Emoji или выберите его из списка паков"_q);
+				}
+				return;
+			}
+			CheckmarksCache().deliveredDocId = dDoc != 0 ? dDoc : rDoc;
+			CheckmarksCache().readDocId = rDoc != 0 ? rDoc : dDoc;
+			CheckmarksCache().mode = 4;
+			PersistCheckmarksState();
+			if (weakBox) {
+				modeGroup->setValue(4);
+				if (weakPreview) weakPreview->update();
+			}
+			if (const auto ctrl = weakCtrl.get()) {
+				ctrl->showToast(u"Custom Emoji галочки применены"_q);
+			}
+		});
+
+		Ui::AddSkip(container);
+		Ui::AddDivider(container);
+		Ui::AddSkip(container);
+		Ui::AddSubsectionTitle(container, rpl::single(u"Свои символы вместо галочек"_q));
 		const auto delivEmojiField = box->addRow(object_ptr<Ui::InputField>(
 			container,
 			st::defaultInputField,
-			rpl::single(u"Эмодзи «Доставлено» (напр. 👀)"_q),
+			rpl::single(u"Символ «Доставлено» (напр. ○ или +)"_q),
 			CheckmarksCache().deliveredEmoji));
 		const auto readEmojiField = box->addRow(object_ptr<Ui::InputField>(
 			container,
 			st::defaultInputField,
-			rpl::single(u"Эмодзи «Прочитано» (напр. 🔥)"_q),
+			rpl::single(u"Символ «Прочитано» (напр. ● или ++)"_q),
 			CheckmarksCache().readEmoji));
 		const QPointer<Ui::InputField> weakDelivField = delivEmojiField;
 		const QPointer<Ui::InputField> weakReadField = readEmojiField;
@@ -911,32 +1362,31 @@ void ShowCheckmarkStudioBox(not_null<Window::SessionController*> controller) {
 				if (weakPreview) weakPreview->update();
 			}
 			if (const auto ctrl = weakCtrl.get()) {
-				ctrl->showToast(u"Эмодзи-галочки применены: %1 / %2"_q.arg(d, r));
+				ctrl->showToast(u"Символы-галочки применены: %1 / %2"_q.arg(d, r));
 			}
 		};
 
 		const std::pair<QString, QString> presets[] = {
-			{ u"👀"_q, u"🔥"_q },
-			{ u"💎"_q, u"👑"_q },
-			{ u"🤍"_q, u"💜"_q },
-			{ u"🌙"_q, u"⭐"_q },
-			{ u"🫧"_q, u"⚡"_q },
+			{ u"○"_q, u"●"_q },
+			{ u"◇"_q, u"◆"_q },
+			{ u"·"_q, u"••"_q },
+			{ u"["_q, u"[]"_q },
 		};
 		for (const auto &[d, r] : presets) {
 			container->add(object_ptr<Ui::SettingsButton>(
 				container,
-				rpl::single(u"Набор: %1 (доставлено)  →  %2 (прочитано)"_q.arg(d, r)),
+				rpl::single(u"Набор: %1 (доставлено) -> %2 (прочитано)"_q.arg(d, r)),
 				st::infoProfileButton))->setClickedCallback([=] {
 				applyEmojiPair(d, r);
 			});
 		}
 		container->add(object_ptr<Ui::SettingsButton>(
 			container,
-			rpl::single(u"Применить свои эмодзи из полей выше"_q),
+			rpl::single(u"Применить свои символы из полей выше"_q),
 			st::infoProfileButton))->setClickedCallback([=] {
-			const auto d = weakDelivField ? weakDelivField->getLastText().trimmed() : u"👀"_q;
-			const auto r = weakReadField ? weakReadField->getLastText().trimmed() : u"🔥"_q;
-			applyEmojiPair(d.isEmpty() ? u"👀"_q : d, r.isEmpty() ? u"🔥"_q : r);
+			const auto d = weakDelivField ? weakDelivField->getLastText().trimmed() : u"○"_q;
+			const auto r = weakReadField ? weakReadField->getLastText().trimmed() : u"●"_q;
+			applyEmojiPair(d.isEmpty() ? u"○"_q : d, r.isEmpty() ? u"●"_q : r);
 		});
 
 		Ui::AddSkip(container);
@@ -949,7 +1399,7 @@ void ShowCheckmarkStudioBox(not_null<Window::SessionController*> controller) {
 			const auto &s = CheckmarksCache();
 			const auto d = s.deliveredImg.isNull() ? u"не задано"_q : u"задано"_q;
 			const auto r = s.readImg.isNull() ? u"не задано"_q : u"задано"_q;
-			return u"Доставлено: %1  •  Прочитано: %2"_q.arg(d, r);
+			return u"Доставлено: %1  |  Прочитано: %2"_q.arg(d, r);
 		};
 		const auto statusVar = std::make_shared<rpl::variable<QString>>(pngStatusText());
 		box->addRow(object_ptr<Ui::FlatLabel>(
@@ -1015,21 +1465,28 @@ void ShowCheckmarkStudioBox(not_null<Window::SessionController*> controller) {
 
 		container->add(object_ptr<Ui::SettingsButton>(
 			container,
-			rpl::single(u"Сбросить свои PNG и вернуть классику"_q),
+			rpl::single(u"Сбросить всё к стандартным классическим галочкам"_q),
 			st::infoBlockButton))->setClickedCallback([=] {
 			QFile::remove(CheckmarkPngPath(false));
 			QFile::remove(CheckmarkPngPath(true));
+			CheckmarksCache().deliveredHex.clear();
+			CheckmarksCache().readHex.clear();
+			CheckmarksCache().deliveredDocId = 0;
+			CheckmarksCache().readDocId = 0;
+			CheckmarksCache().mode = 0;
+			PersistCheckmarksState();
 			ReloadCheckmarksCache();
-			SaveCheckmarksMode(0);
 			if (weakBox) {
 				modeGroup->setValue(0);
+				if (weakDelivHex) weakDelivHex->setText(QString());
+				if (weakReadHex) weakReadHex->setText(QString());
 				*statusVar = pngStatusText();
 				if (weakPreview) {
 					weakPreview->update();
 				}
 			}
 			if (const auto ctrl = weakCtrl.get()) {
-				ctrl->showToast(u"Галочки сброшены к классическим (✓✓)"_q);
+				ctrl->showToast(u"Галочки сброшены к стандартным"_q);
 			}
 		});
 
@@ -1825,6 +2282,2538 @@ void ShowShadowIgnoreManagerBox(not_null<Window::SessionController*> controller)
 			}
 		});
 	}));
+}
+
+// ============================================================================
+// Design Studio: Liquid Glass, 4K Wallpapers, Profile Banners, Profile
+// Constructor + Multi-Templates (mt-profile-tpl://), Settings Tab Toggles,
+// Mass Delete Own Messages (with Stop Pill + Log), and 5s Undo Delete Bar
+// ============================================================================
+
+namespace {
+
+[[nodiscard]] QNetworkAccessManager &StudioNet() {
+	static QPointer<QNetworkAccessManager> nam;
+	if (!nam) {
+		nam = new QNetworkAccessManager(QCoreApplication::instance());
+	}
+	return *nam;
+}
+
+[[nodiscard]] QString DesignConfigPath() {
+	return cWorkingDir() + u"tdata/mediatok_design_studio.json"_q;
+}
+
+struct DesignStudioState {
+	bool loaded = false;
+	int liquidGlassMode = 0; // 0 = off, 1 = frosted, 2 = clear liquid glass
+	QString liquidGlassTintHex;
+	bool suppressCallRating = true;
+	bool composerCharCounter = false;
+	bool undoDeleteEnabled = true;
+	QString globalWallpaperPath;
+	std::map<int64, QString> peerWallpapers;
+};
+
+DesignStudioState &DesignState() {
+	static DesignStudioState state;
+	return state;
+}
+
+void EnsureDesignStateLoaded() {
+	auto &s = DesignState();
+	if (s.loaded) {
+		return;
+	}
+	s.loaded = true;
+	const auto obj = ReadJsonObject(DesignConfigPath());
+	if (obj.contains(u"liquidGlassMode"_q)) {
+		s.liquidGlassMode = std::clamp(obj.value(u"liquidGlassMode"_q).toInt(0), 0, 2);
+	} else {
+		const auto wave26 = ReadJsonObject(cWorkingDir() + u"tdata/mediatok_wave26_27.json"_q);
+		s.liquidGlassMode = wave26.value(u"liquidGlassBar"_q).toBool(false) ? 1 : 0;
+	}
+	s.liquidGlassTintHex = obj.value(u"liquidGlassTintHex"_q).toString().trimmed();
+	s.suppressCallRating = obj.value(u"suppressCallRating"_q).toBool(true);
+	s.composerCharCounter = obj.value(u"composerCharCounter"_q).toBool(false);
+	s.undoDeleteEnabled = obj.value(u"undoDeleteEnabled"_q).toBool(true);
+	s.globalWallpaperPath = obj.value(u"globalWallpaperPath"_q).toString().trimmed();
+	s.peerWallpapers.clear();
+	const auto peersObj = obj.value(u"peerWallpapers"_q).toObject();
+	for (auto it = peersObj.begin(); it != peersObj.end(); ++it) {
+		bool ok = false;
+		const int64 did = it.key().toLongLong(&ok);
+		const auto p = it.value().toString().trimmed();
+		if (ok && did != 0 && !p.isEmpty()) {
+			s.peerWallpapers[did] = p;
+		}
+	}
+}
+
+void SaveDesignState() {
+	EnsureDesignStateLoaded();
+	const auto &s = DesignState();
+	QJsonObject root;
+	root.insert(u"liquidGlassMode"_q, s.liquidGlassMode);
+	root.insert(u"liquidGlassTintHex"_q, s.liquidGlassTintHex);
+	root.insert(u"suppressCallRating"_q, s.suppressCallRating);
+	root.insert(u"composerCharCounter"_q, s.composerCharCounter);
+	root.insert(u"undoDeleteEnabled"_q, s.undoDeleteEnabled);
+	root.insert(u"globalWallpaperPath"_q, s.globalWallpaperPath);
+	QJsonObject peersObj;
+	for (const auto &[did, path] : s.peerWallpapers) {
+		if (!path.isEmpty()) {
+			peersObj.insert(QString::number(did), path);
+		}
+	}
+	root.insert(u"peerWallpapers"_q, peersObj);
+	WriteJsonAtomic(DesignConfigPath(), root);
+}
+
+[[nodiscard]] QString WallpapersDirPath() {
+	return cWorkingDir() + u"tdata/MediaTok_Wallpapers"_q;
+}
+
+struct CachedWallpaperImage {
+	QString path;
+	qint64 mtime = 0;
+	QImage full;
+	QSize scaledFor;
+	QImage scaled;
+};
+
+std::map<int64, CachedWallpaperImage> &WallpaperImageCache() {
+	static std::map<int64, CachedWallpaperImage> cache;
+	return cache;
+}
+
+} // namespace
+
+int LiquidGlassStyleMode() {
+	EnsureDesignStateLoaded();
+	return DesignState().liquidGlassMode;
+}
+
+void SetLiquidGlassStyleMode(int mode) {
+	EnsureDesignStateLoaded();
+	DesignState().liquidGlassMode = std::clamp(mode, 0, 2);
+	SaveDesignState();
+	RepaintAllTopLevelWidgets();
+}
+
+std::optional<QColor> LiquidGlassTintColor() {
+	EnsureDesignStateLoaded();
+	return ParseHexColorString(DesignState().liquidGlassTintHex);
+}
+
+void PaintLiquidGlassSurface(
+		QPainter &p,
+		const QRect &rect,
+		const QColor &baseBg,
+		bool drawBottomHairline) {
+	const int mode = LiquidGlassStyleMode();
+	if (mode <= 0 || rect.isEmpty()) {
+		p.fillRect(rect, baseBg);
+		return;
+	}
+	const bool isDark = (baseBg.red() * 299 + baseBg.green() * 587 + baseBg.blue() * 114) < 128000;
+	QColor fillBg = baseBg;
+	if (const auto tint = LiquidGlassTintColor()) {
+		const double ratio = (mode == 2) ? 0.24 : 0.14;
+		fillBg = QColor(
+			int(baseBg.red() * (1.0 - ratio) + tint->red() * ratio),
+			int(baseBg.green() * (1.0 - ratio) + tint->green() * ratio),
+			int(baseBg.blue() * (1.0 - ratio) + tint->blue() * ratio),
+			255);
+	}
+	p.fillRect(rect, fillBg);
+
+	QLinearGradient grad(rect.left(), rect.top(), rect.left(), rect.bottom());
+	if (mode == 2) {
+		// Clear Liquid Glass specular refraction layer
+		if (isDark) {
+			grad.setColorAt(0.0, QColor(255, 255, 255, 42));
+			grad.setColorAt(0.32, QColor(255, 255, 255, 16));
+			grad.setColorAt(0.72, QColor(255, 255, 255, 6));
+			grad.setColorAt(1.0, QColor(0, 0, 0, 26));
+		} else {
+			grad.setColorAt(0.0, QColor(255, 255, 255, 165));
+			grad.setColorAt(0.38, QColor(255, 255, 255, 84));
+			grad.setColorAt(0.75, QColor(255, 255, 255, 32));
+			grad.setColorAt(1.0, QColor(0, 0, 0, 14));
+		}
+		p.fillRect(rect, grad);
+		p.fillRect(
+			rect.x(),
+			rect.y(),
+			rect.width(),
+			1,
+			isDark ? QColor(255, 255, 255, 56) : QColor(255, 255, 255, 190));
+	} else {
+		// Frosted Liquid Glass
+		if (isDark) {
+			grad.setColorAt(0.0, QColor(255, 255, 255, 22));
+			grad.setColorAt(0.55, QColor(255, 255, 255, 8));
+			grad.setColorAt(1.0, QColor(0, 0, 0, 20));
+		} else {
+			grad.setColorAt(0.0, QColor(255, 255, 255, 102));
+			grad.setColorAt(0.6, QColor(255, 255, 255, 44));
+			grad.setColorAt(1.0, QColor(0, 0, 0, 10));
+		}
+		p.fillRect(rect, grad);
+	}
+	if (drawBottomHairline) {
+		p.fillRect(
+			rect.x(),
+			rect.bottom(),
+			rect.width(),
+			1,
+			isDark ? QColor(255, 255, 255, (mode == 2 ? 48 : 34)) : QColor(0, 0, 0, 24));
+	}
+}
+
+bool HasUncompressed4kWallpaper(PeerData *peer) {
+	EnsureDesignStateLoaded();
+	const auto &s = DesignState();
+	if (peer) {
+		const auto it = s.peerWallpapers.find(VisualDialogId(peer));
+		if (it != s.peerWallpapers.end() && QFileInfo::exists(it->second)) {
+			return true;
+		}
+	}
+	return !s.globalWallpaperPath.isEmpty() && QFileInfo::exists(s.globalWallpaperPath);
+}
+
+QImage Uncompressed4kWallpaperForSize(QSize targetSize, PeerData *peer) {
+	if (targetSize.width() <= 0 || targetSize.height() <= 0) {
+		return {};
+	}
+	EnsureDesignStateLoaded();
+	const auto &s = DesignState();
+	int64 cacheKey = 0;
+	QString path;
+	if (peer) {
+		const int64 did = VisualDialogId(peer);
+		const auto it = s.peerWallpapers.find(did);
+		if (it != s.peerWallpapers.end() && QFileInfo::exists(it->second)) {
+			cacheKey = did;
+			path = it->second;
+		}
+	}
+	if (path.isEmpty() && !s.globalWallpaperPath.isEmpty() && QFileInfo::exists(s.globalWallpaperPath)) {
+		cacheKey = 0;
+		path = s.globalWallpaperPath;
+	}
+	if (path.isEmpty()) {
+		return {};
+	}
+	const QFileInfo fi(path);
+	const qint64 mtime = fi.lastModified().toMSecsSinceEpoch();
+	auto &entry = WallpaperImageCache()[cacheKey];
+	if (entry.path != path || entry.mtime != mtime || entry.full.isNull()) {
+		QImageReader reader(path);
+		reader.setAutoTransform(true);
+		QImage raw = reader.read();
+		if (raw.isNull() || raw.width() <= 0 || raw.height() <= 0) {
+			return {};
+		}
+		entry.path = path;
+		entry.mtime = mtime;
+		entry.full = raw.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+		entry.scaled = QImage();
+		entry.scaledFor = QSize();
+	}
+	const int dpr = std::max(1, style::DevicePixelRatio());
+	const QSize physSize(targetSize.width() * dpr, targetSize.height() * dpr);
+	if (entry.scaledFor != physSize || entry.scaled.isNull()) {
+		const double sw = double(entry.full.width());
+		const double sh = double(entry.full.height());
+		const double scale = std::max(
+			double(physSize.width()) / sw,
+			double(physSize.height()) / sh);
+		const double cropW = std::min(sw, double(physSize.width()) / scale);
+		const double cropH = std::min(sh, double(physSize.height()) / scale);
+		const QRect cropRect(
+			int((sw - cropW) * 0.5),
+			int((sh - cropH) * 0.5),
+			std::max(1, int(std::round(cropW))),
+			std::max(1, int(std::round(cropH))));
+		QImage cropped = entry.full.copy(cropRect).scaled(
+			physSize,
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation);
+		cropped.setDevicePixelRatio(dpr);
+		entry.scaledFor = physSize;
+		entry.scaled = std::move(cropped);
+	}
+	return entry.scaled;
+}
+
+QString Wallpaper4kSummary() {
+	EnsureDesignStateLoaded();
+	const auto &s = DesignState();
+	const bool hasGlobal = !s.globalWallpaperPath.isEmpty() && QFileInfo::exists(s.globalWallpaperPath);
+	int peerCount = 0;
+	for (const auto &[did, path] : s.peerWallpapers) {
+		if (QFileInfo::exists(path)) {
+			++peerCount;
+		}
+	}
+	if (hasGlobal && peerCount > 0) {
+		return u"4K активны (+%1 чатов)"_q.arg(peerCount);
+	}
+	if (hasGlobal) {
+		return u"4K глобальные"_q;
+	}
+	if (peerCount > 0) {
+		return u"%1 чатов"_q.arg(peerCount);
+	}
+	return u"Стандарт"_q;
+}
+
+void ShowWallpaper4kStudioBox(
+		not_null<Window::SessionController*> controller,
+		PeerData *peer) {
+	EnsureDesignStateLoaded();
+	const auto weakCtrl = base::make_weak(controller);
+	PeerData *targetPeer = peer ? peer : controller->activeChatCurrent().peer();
+	const int64 activeDid = targetPeer ? VisualDialogId(targetPeer) : int64(0);
+	const QString activeName = targetPeer ? targetPeer->name() : QString();
+
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(u"Несжатые 4K обои чатов"_q));
+		box->setWidth(st::boxWideWidth);
+		const QPointer<Ui::GenericBox> weakBox = box.get();
+		const auto container = box->verticalLayout();
+
+		auto statusText = [=] {
+			EnsureDesignStateLoaded();
+			const auto &s = DesignState();
+			QString globalInfo = u"не заданы (используются стандартные из Telegram)"_q;
+			if (!s.globalWallpaperPath.isEmpty() && QFileInfo::exists(s.globalWallpaperPath)) {
+				QImageReader r(s.globalWallpaperPath);
+				const auto sz = r.size();
+				globalInfo = sz.isValid()
+					? u"установлены (%1x%2 без сжатия)"_q.arg(sz.width()).arg(sz.height())
+					: u"установлены"_q;
+			}
+			QString chatInfo;
+			if (activeDid != 0) {
+				const auto it = s.peerWallpapers.find(activeDid);
+				if (it != s.peerWallpapers.end() && QFileInfo::exists(it->second)) {
+					QImageReader r(it->second);
+					const auto sz = r.size();
+					chatInfo = u"\nОбои для «%1»: %2x%3"_q.arg(activeName).arg(sz.width()).arg(sz.height());
+				}
+			}
+			return u"Глобальные 4K обои: %1%2\nЛокальный рендер до 3840px без пережатия серверами Telegram и без белого экрана."_q
+				.arg(globalInfo, chatInfo);
+		};
+		const auto statusVar = std::make_shared<rpl::variable<QString>>(statusText());
+		box->addRow(object_ptr<Ui::FlatLabel>(
+			container,
+			statusVar->value(),
+			st::boxLabel));
+
+		auto pickAndSaveWallpaper = [=](int64 forDialogId) {
+			if (!weakBox) return;
+			FileDialog::GetOpenPath(
+				weakBox.data(),
+				forDialogId == 0
+					? u"Выберите 4K фото/обои для всех чатов (PNG/JPG/WEBP)"_q
+					: u"Выберите 4K обои для чата «%1»"_q.arg(activeName),
+				FileDialog::ImagesFilter(),
+				[=](FileDialog::OpenResult &&res) {
+					if (res.paths.isEmpty()) return;
+					QImageReader reader(res.paths.front());
+					reader.setAutoTransform(true);
+					QImage img = reader.read();
+					if (img.isNull() || img.width() <= 0 || img.height() <= 0) {
+						if (const auto c = weakCtrl.get()) {
+							c->showToast(u"Не удалось открыть изображение"_q);
+						}
+						return;
+					}
+					if (std::max(img.width(), img.height()) > 3840) {
+						img = img.scaled(3840, 3840, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+					}
+					QDir().mkpath(WallpapersDirPath());
+					const QString dstPath = (forDialogId == 0)
+						? (WallpapersDirPath() + u"/global_4k.png"_q)
+						: (WallpapersDirPath() + u"/peer_%1_4k.png"_q.arg(forDialogId));
+					QSaveFile sf(dstPath);
+					if (!sf.open(QIODevice::WriteOnly) || !img.save(&sf, "PNG") || !sf.commit()) {
+						sf.cancelWriting();
+						if (const auto c = weakCtrl.get()) {
+							c->showToast(u"Не удалось сохранить 4K обои на диск"_q);
+						}
+						return;
+					}
+					EnsureDesignStateLoaded();
+					if (forDialogId == 0) {
+						DesignState().globalWallpaperPath = dstPath;
+					} else {
+						DesignState().peerWallpapers[forDialogId] = dstPath;
+					}
+					WallpaperImageCache().erase(forDialogId);
+					SaveDesignState();
+					RepaintAllTopLevelWidgets();
+					if (weakBox) {
+						*statusVar = statusText();
+					}
+					if (const auto c = weakCtrl.get()) {
+						c->showToast(u"4K обои применены (%1x%2)"_q.arg(img.width()).arg(img.height()));
+					}
+				});
+		};
+
+		Ui::AddSkip(container);
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Выбрать глобальные 4K обои для всех чатов..."_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			pickAndSaveWallpaper(0);
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Сбросить глобальные 4K обои"_q),
+			st::infoBlockButton))->setClickedCallback([=] {
+			EnsureDesignStateLoaded();
+			if (!DesignState().globalWallpaperPath.isEmpty()) {
+				QFile::remove(DesignState().globalWallpaperPath);
+				DesignState().globalWallpaperPath.clear();
+			}
+			WallpaperImageCache().erase(0);
+			SaveDesignState();
+			RepaintAllTopLevelWidgets();
+			if (weakBox) *statusVar = statusText();
+			if (const auto c = weakCtrl.get()) {
+				c->showToast(u"Глобальные 4K обои отключены"_q);
+			}
+		});
+
+		if (activeDid != 0) {
+			Ui::AddSkip(container);
+			Ui::AddDivider(container);
+			Ui::AddSkip(container);
+			Ui::AddSubsectionTitle(container, rpl::single(u"Индивидуальные 4K обои для «%1»"_q.arg(activeName)));
+			container->add(object_ptr<Ui::SettingsButton>(
+				container,
+				rpl::single(u"Выбрать 4K обои только для этого чата..."_q),
+				st::infoProfileButton))->setClickedCallback([=] {
+				pickAndSaveWallpaper(activeDid);
+			});
+			container->add(object_ptr<Ui::SettingsButton>(
+				container,
+				rpl::single(u"Убрать отдельные 4K обои у этого чата"_q),
+				st::infoBlockButton))->setClickedCallback([=] {
+				EnsureDesignStateLoaded();
+				const auto it = DesignState().peerWallpapers.find(activeDid);
+				if (it != DesignState().peerWallpapers.end()) {
+					QFile::remove(it->second);
+					DesignState().peerWallpapers.erase(it);
+				}
+				WallpaperImageCache().erase(activeDid);
+				SaveDesignState();
+				RepaintAllTopLevelWidgets();
+				if (weakBox) *statusVar = statusText();
+				if (const auto c = weakCtrl.get()) {
+					c->showToast(u"Отдельные 4K обои чата сброшены"_q);
+				}
+			});
+		}
+
+		box->addButton(rpl::single(u"Готово"_q), [=] {
+			if (weakBox) weakBox->closeBox();
+		});
+	}));
+}
+
+bool SuppressCallRatingPrompt() {
+	EnsureDesignStateLoaded();
+	return DesignState().suppressCallRating;
+}
+
+void SetSuppressCallRatingPrompt(bool suppress) {
+	EnsureDesignStateLoaded();
+	DesignState().suppressCallRating = suppress;
+	SaveDesignState();
+}
+
+bool ComposerCharCounterEnabled() {
+	EnsureDesignStateLoaded();
+	return DesignState().composerCharCounter;
+}
+
+void SetComposerCharCounterEnabled(bool enabled) {
+	EnsureDesignStateLoaded();
+	DesignState().composerCharCounter = enabled;
+	SaveDesignState();
+	RepaintAllTopLevelWidgets();
+}
+
+void ShowDesignStudioBox(not_null<Window::SessionController*> controller) {
+	EnsureDesignStateLoaded();
+	const auto weakCtrl = base::make_weak(controller);
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(u"Дизайн MediaTok"_q));
+		box->setWidth(st::boxWideWidth);
+		const QPointer<Ui::GenericBox> weakBox = box.get();
+		const auto container = box->verticalLayout();
+
+		Ui::AddSubsectionTitle(container, rpl::single(u"Режим Liquid Glass (верхний бар чата и аудиоплеер)"_q));
+		const auto glassGroup = std::make_shared<Ui::RadiobuttonGroup>(LiquidGlassStyleMode());
+		const std::pair<int, QString> glassModes[] = {
+			{ 0, u"Стандартный сплошной фон"_q },
+			{ 1, u"Матовое стекло Liquid Glass"_q },
+			{ 2, u"Прозрачный режим Liquid Glass (с бликом преломления)"_q },
+		};
+		for (const auto &[val, label] : glassModes) {
+			box->addRow(object_ptr<Ui::Radiobutton>(
+				container,
+				glassGroup,
+				val,
+				label,
+				st::autolockButton));
+		}
+		glassGroup->setChangedCallback([=](int value) {
+			SetLiquidGlassStyleMode(value);
+			if (const auto c = weakCtrl.get()) {
+				c->showToast(value == 2
+					? u"Прозрачный режим Liquid Glass включён (верхний бар + аудиоплеер)"_q
+					: value == 1
+					? u"Матовое стекло Liquid Glass включено"_q
+					: u"Liquid Glass выключен"_q);
+			}
+		});
+
+		const auto tintField = box->addRow(object_ptr<Ui::InputField>(
+			container,
+			st::defaultInputField,
+			rpl::single(u"#HEX оттенок стекла Liquid Glass (пусто = из темы)"_q),
+			DesignState().liquidGlassTintHex));
+		const QPointer<Ui::InputField> weakTint = tintField;
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Применить #HEX оттенок Liquid Glass"_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			const auto raw = weakTint ? weakTint->getLastText().trimmed() : QString();
+			if (!raw.isEmpty() && !ParseHexColorString(raw)) {
+				if (const auto c = weakCtrl.get()) {
+					c->showToast(u"Укажите корректный #HEX (например #38BDF8) или оставьте пустым"_q);
+				}
+				return;
+			}
+			EnsureDesignStateLoaded();
+			DesignState().liquidGlassTintHex = raw;
+			SaveDesignState();
+			RepaintAllTopLevelWidgets();
+			if (const auto c = weakCtrl.get()) {
+				c->showToast(raw.isEmpty()
+					? u"Оттенок Liquid Glass сброшен к цвету темы"_q
+					: u"Оттенок Liquid Glass применён: %1"_q.arg(raw));
+			}
+		});
+
+		Ui::AddSkip(container);
+		Ui::AddDivider(container);
+		Ui::AddSkip(container);
+		Ui::AddSubsectionTitle(container, rpl::single(u"Обои, галочки и элементы интерфейса"_q));
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Несжатые 4K обои чатов (%1)"_q.arg(Wallpaper4kSummary())),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				ShowWallpaper4kStudioBox(c);
+			}
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Стиль галочек прочтения (%1)"_q.arg(CheckmarkStyleSummary())),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				ShowCheckmarkStudioBox(c);
+			}
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Конструктор профиля и свои шаблоны (%1)"_q.arg(ProfileConstructorSummary())),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				ShowProfileConstructorBox(c);
+			}
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Пункты главного меню Настроек (%1)"_q.arg(SettingsTabTogglesSummary())),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				ShowSettingsTabTogglesBox(c);
+			}
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Иконки разделов настроек"_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				ShowSectionIconStudioBox(c);
+			}
+		});
+
+		box->addButton(rpl::single(u"Готово"_q), [=] {
+			if (weakBox) weakBox->closeBox();
+		});
+	}));
+}
+
+// ============================================================================
+// 4K Profile Banner (Own & Other Profiles)
+// ============================================================================
+
+namespace {
+
+[[nodiscard]] QString BannersDirPath() {
+	return cWorkingDir() + u"tdata/MediaTok_Banners"_q;
+}
+
+[[nodiscard]] QString BannersConfigPath() {
+	return BannersDirPath() + u"/config.json"_q;
+}
+
+struct BannerCacheEntry {
+	qint64 mtime = 0;
+	int cropMode = 0;
+	QImage full;
+	QSize scaledSize;
+	QImage scaled;
+};
+
+struct BannersMetaState {
+	bool loaded = false;
+	std::map<int64, int> cropModes;
+	std::map<int64, QString> downloadingUrls;
+	std::map<int64, BannerCacheEntry> cache;
+};
+
+BannersMetaState &BannersState() {
+	static BannersMetaState state;
+	return state;
+}
+
+void EnsureBannersMetaLoaded() {
+	auto &s = BannersState();
+	if (s.loaded) return;
+	s.loaded = true;
+	const auto obj = ReadJsonObject(BannersConfigPath());
+	const auto crops = obj.value(u"cropModes"_q).toObject();
+	for (auto it = crops.begin(); it != crops.end(); ++it) {
+		bool ok = false;
+		const int64 did = it.key().toLongLong(&ok);
+		if (ok && did != 0) {
+			s.cropModes[did] = std::clamp(it.value().toInt(0), 0, 2);
+		}
+	}
+}
+
+void SaveBannersMeta() {
+	EnsureBannersMetaLoaded();
+	QJsonObject crops;
+	for (const auto &[did, mode] : BannersState().cropModes) {
+		if (mode != 0) {
+			crops.insert(QString::number(did), mode);
+		}
+	}
+	QJsonObject root;
+	root.insert(u"cropModes"_q, crops);
+	WriteJsonAtomic(BannersConfigPath(), root);
+}
+
+[[nodiscard]] bool IsAllowedBannerDownloadUrl(const QString &raw) {
+	const QUrl u(raw.trimmed());
+	if (!u.isValid() || u.scheme().toLower() != u"https"_q || !u.userInfo().isEmpty()) {
+		return false;
+	}
+	const auto h = u.host().toLower();
+	return h == u"files.catbox.moe"_q
+		|| h == u"litter.catbox.moe"_q
+		|| h == u"qu.ax"_q
+		|| h.endsWith(u".qu.ax"_q)
+		|| h == u"mediatok-ota.existentialconflicts.workers.dev"_q;
+}
+
+} // namespace
+
+QString VisualBannerFilePath(int64 dialogId) {
+	return BannersDirPath() + u"/banner_%1.jpg"_q.arg(dialogId);
+}
+
+int VisualBannerCropMode(int64 dialogId) {
+	EnsureBannersMetaLoaded();
+	const auto it = BannersState().cropModes.find(dialogId);
+	return (it != BannersState().cropModes.end()) ? it->second : 0;
+}
+
+void SetVisualBannerCropMode(int64 dialogId, int cropMode) {
+	EnsureBannersMetaLoaded();
+	auto &s = BannersState();
+	s.cropModes[dialogId] = std::clamp(cropMode, 0, 2);
+	s.cache.erase(dialogId);
+	SaveBannersMeta();
+	RepaintAllTopLevelWidgets();
+}
+
+bool HasVisualBanner4k(not_null<const PeerData*> peer) {
+	const int64 did = VisualDialogId(peer);
+	if (did == 0) return false;
+	if (QFileInfo::exists(VisualBannerFilePath(did))) {
+		return true;
+	}
+	const auto merged = LoadMergedSyncProfilePayload(did);
+	const auto remoteUrl = merged.value(u"bannerUrl"_q).toString().trimmed();
+	if (IsAllowedBannerDownloadUrl(remoteUrl)) {
+		ApplyRemoteBannerUrlForPeer(const_cast<PeerData*>(peer.get()), remoteUrl);
+	}
+	return false;
+}
+
+QImage VisualBanner4kImage(not_null<const PeerData*> peer, QSize targetSize) {
+	if (targetSize.width() <= 0 || targetSize.height() <= 0) {
+		return {};
+	}
+	const int64 did = VisualDialogId(peer);
+	const auto path = VisualBannerFilePath(did);
+	if (!QFileInfo::exists(path)) {
+		return {};
+	}
+	EnsureBannersMetaLoaded();
+	const QFileInfo fi(path);
+	const qint64 mtime = fi.lastModified().toMSecsSinceEpoch();
+	const int cropMode = VisualBannerCropMode(did);
+	auto &entry = BannersState().cache[did];
+	if (entry.mtime != mtime || entry.cropMode != cropMode || entry.full.isNull()) {
+		QImageReader reader(path);
+		reader.setAutoTransform(true);
+		QImage img = reader.read();
+		if (img.isNull() || img.width() <= 0 || img.height() <= 0) {
+			return {};
+		}
+		entry.mtime = mtime;
+		entry.cropMode = cropMode;
+		entry.full = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+		entry.scaled = QImage();
+		entry.scaledSize = QSize();
+	}
+	const int dpr = std::max(1, style::DevicePixelRatio());
+	const QSize phys(targetSize.width() * dpr, targetSize.height() * dpr);
+	if (entry.scaledSize != phys || entry.scaled.isNull()) {
+		QImage canvas(phys, QImage::Format_ARGB32_Premultiplied);
+		canvas.fill(QColor(18, 19, 23));
+		{
+			QPainter p(&canvas);
+			p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform, true);
+			const double sw = double(entry.full.width());
+			const double sh = double(entry.full.height());
+			if (cropMode == 2) {
+				// Blur-fit mode for tall portrait artwork
+				QImage blurredBg = entry.full.scaled(
+					QSize(std::max(16, phys.width() / 12), std::max(16, phys.height() / 12)),
+					Qt::IgnoreAspectRatio,
+					Qt::SmoothTransformation
+				).scaled(phys, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+				p.drawImage(QRect(QPoint(), phys), blurredBg);
+				p.fillRect(QRect(QPoint(), phys), QColor(0, 0, 0, 95));
+				const double fitScale = std::min(double(phys.width()) / sw, double(phys.height()) / sh);
+				const double dw = sw * fitScale;
+				const double dh = sh * fitScale;
+				p.drawImage(
+					QRectF((phys.width() - dw) * 0.5, (phys.height() - dh) * 0.5, dw, dh),
+					entry.full);
+			} else {
+				const double fillScale = std::max(double(phys.width()) / sw, double(phys.height()) / sh);
+				const double cropW = std::min(sw, double(phys.width()) / fillScale);
+				const double cropH = std::min(sh, double(phys.height()) / fillScale);
+				const double cropX = (sw - cropW) * 0.5;
+				const double cropY = (cropMode == 1)
+					? std::min(sh - cropH, sh * 0.08) // Top / portrait face focus
+					: ((sh - cropH) * 0.5); // Center crop
+				p.drawImage(
+					QRectF(0, 0, phys.width(), phys.height()),
+					entry.full,
+					QRectF(cropX, std::max(0.0, cropY), cropW, cropH));
+			}
+			// Readable subtle top + bottom scrim so white text/icons stay crisp
+			QLinearGradient scrim(0, 0, 0, phys.height());
+			scrim.setColorAt(0.0, QColor(0, 0, 0, 96));
+			scrim.setColorAt(0.45, QColor(0, 0, 0, 38));
+			scrim.setColorAt(1.0, QColor(0, 0, 0, 128));
+			p.fillRect(QRect(QPoint(), phys), scrim);
+		}
+		canvas.setDevicePixelRatio(dpr);
+		entry.scaledSize = phys;
+		entry.scaled = std::move(canvas);
+	}
+	return entry.scaled;
+}
+
+QString SaveVisualBanner4kFile(
+		const QString &sourcePath,
+		int64 dialogId,
+		QSize *outDimensions,
+		QString *outError) {
+	QImageReader reader(sourcePath);
+	reader.setAutoTransform(true);
+	QImage img = reader.read();
+	if (img.isNull() || img.width() <= 0 || img.height() <= 0) {
+		if (outError) {
+			*outError = u"Не удалось прочитать изображение баннера"_q;
+		}
+		return {};
+	}
+	if (std::max(img.width(), img.height()) > 3840) {
+		img = img.scaled(3840, 3840, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+	}
+	if (outDimensions) {
+		*outDimensions = img.size();
+	}
+	QDir().mkpath(BannersDirPath());
+	const auto dst = VisualBannerFilePath(dialogId);
+	QSaveFile sf(dst);
+	if (!sf.open(QIODevice::WriteOnly) || !img.save(&sf, "JPG", 95) || !sf.commit()) {
+		sf.cancelWriting();
+		if (outError) {
+			*outError = u"Ошибка записи 4K баннера на диск"_q;
+		}
+		return {};
+	}
+	BannersState().cache.erase(dialogId);
+	RepaintAllTopLevelWidgets();
+	return dst;
+}
+
+void ClearVisualBanner4k(not_null<PeerData*> peer) {
+	const int64 did = VisualDialogId(peer);
+	QFile::remove(VisualBannerFilePath(did));
+	BannersState().cache.erase(did);
+	if (peer->isSelf()) {
+		QJsonObject delta;
+		delta.insert(u"bannerUrl"_q, QString());
+		PublishMergedProfileToCloudAsync(did, delta, "MediaTok/BannerSync-v2");
+	}
+	peer->session().changes().peerUpdated(peer, Data::PeerUpdate::Flag::FullInfo);
+	RepaintAllTopLevelWidgets();
+}
+
+void ApplyRemoteBannerUrlForPeer(not_null<PeerData*> peer, const QString &bannerUrl) {
+	const auto clean = bannerUrl.trimmed();
+	if (!IsAllowedBannerDownloadUrl(clean)) {
+		return;
+	}
+	const int64 did = VisualDialogId(peer);
+	auto &dlMap = BannersState().downloadingUrls;
+	if (dlMap[did] == clean) {
+		return;
+	}
+	dlMap[did] = clean;
+	const auto weakSession = base::make_weak(&peer->session());
+	const auto peerId = peer->id;
+	QNetworkRequest req{ QUrl(clean) };
+	req.setHeader(QNetworkRequest::UserAgentHeader, u"MediaTok/4KBanner"_q);
+	req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+	req.setTransferTimeout(25000);
+	QPointer<QNetworkReply> reply = StudioNet().get(req);
+	QObject::connect(reply, &QNetworkReply::finished, [=] {
+		if (!reply) return;
+		const auto err = reply->error();
+		const auto bytes = reply->readAll();
+		reply->deleteLater();
+		if (err != QNetworkReply::NoError || bytes.isEmpty() || bytes.size() > 18 * 1024 * 1024) {
+			return;
+		}
+		QImage img;
+		if (!img.loadFromData(bytes) || img.width() <= 0 || img.height() <= 0) {
+			return;
+		}
+		QDir().mkpath(BannersDirPath());
+		const auto dst = VisualBannerFilePath(did);
+		QSaveFile sf(dst);
+		if (sf.open(QIODevice::WriteOnly) && img.save(&sf, "JPG", 94) && sf.commit()) {
+			BannersState().cache.erase(did);
+			if (const auto s = weakSession.get()) {
+				if (const auto loaded = s->data().peerLoaded(peerId)) {
+					s->changes().peerUpdated(loaded, Data::PeerUpdate::Flag::FullInfo);
+				}
+			}
+			RepaintAllTopLevelWidgets();
+		} else {
+			sf.cancelWriting();
+		}
+	});
+}
+
+// ============================================================================
+// Full Profile Constructor + Multi-Templates (mt-profile-tpl://) & Settings Tab
+// ============================================================================
+
+namespace {
+
+[[nodiscard]] QString ProfileVisibilityConfigPath() {
+	return cWorkingDir() + u"tdata/mediatok_profile_visibility.json"_q;
+}
+
+struct ProfileTemplateEntry {
+	QString id;
+	QString name;
+	std::set<QString> hiddenKeys;
+	bool enabled = false;
+};
+
+struct ProfileCatalogItem {
+	const char *key;
+	const char *category;
+	const char *title;
+	bool ownOnly = false;
+	bool otherOnly = false;
+};
+
+const std::vector<ProfileCatalogItem> &ProfileElementCatalog() {
+	static const std::vector<ProfileCatalogItem> kItems = {
+		// Верхняя панель и шапка профиля
+		{ "top_back", "Шапка и верхние кнопки", "Кнопка Назад / Закрыть в шапке", false, false },
+		{ "top_qr", "Шапка и верхние кнопки", "Кнопка QR-кода", false, false },
+		{ "top_search", "Шапка и верхние кнопки", "Кнопка поиска (лупа) во вкладках", false, false },
+		{ "top_more", "Шапка и верхние кнопки", "Кнопка меню (три точки)", false, false },
+		{ "top_avatar", "Шапка и верхние кнопки", "Аватарка профиля в шапке", false, false },
+		{ "top_badge", "Шапка и верхние кнопки", "Премиум-статус / бейдж верификации возле ника", false, false },
+		{ "top_rating", "Шапка и верхние кнопки", "Рейтинг звёзд возле статуса", false, false },
+		{ "top_status", "Шапка и верхние кнопки", "Статус «в сети / был(а) недавно»", false, false },
+		{ "top_floating_gifts", "Шапка и верхние кнопки", "Летящие коллекционные NFT-подарки на фоне шапки", false, false },
+		{ "top_music_pill", "Шапка и верхние кнопки", "Плашка музыки профиля под кнопками", false, false },
+		{ "top_balance_pill", "Шапка и верхние кнопки", "Плашка баланса / кошелька в шапке", false, false },
+
+		// Кнопки быстрых действий под аватаром
+		{ "act_set_photo", "Кнопки действий под аватаром", "Кнопка «Изменить фото» (в моём профиле)", true, false },
+		{ "act_post_story", "Кнопки действий под аватаром", "Кнопка «Опубликовать историю» (+)", false, false },
+		{ "act_edit_info", "Кнопки действий под аватаром", "Кнопка «Изменить» (в моём профиле)", true, false },
+		{ "act_message", "Кнопки действий под аватаром", "Кнопка «Написать»", false, true },
+		{ "act_my_messages", "Кнопки действий под аватаром", "Кнопка «Мои сообщения»", true, false },
+		{ "act_mute", "Кнопки действий под аватаром", "Кнопка «Звук / Уведомления»", false, true },
+		{ "act_call", "Кнопки действий под аватаром", "Кнопка «Звонок»", false, true },
+		{ "act_gift", "Кнопки действий под аватаром", "Кнопка «Отправить подарок»", false, true },
+		{ "act_discuss", "Кнопки действий под аватаром", "Кнопка «Обсудить / Канал»", false, true },
+		{ "act_manage", "Кнопки действий под аватаром", "Кнопка «Управление»", false, false },
+		{ "act_livestream", "Кнопки действий под аватаром", "Кнопка «Видеочат / Трансляция»", false, true },
+		{ "act_leave", "Кнопки действий под аватаром", "Кнопка «Покинуть группу/канал»", false, true },
+
+		// Информационные строки профиля
+		{ "row_phone", "Строки информации о профиле", "Номер телефона", false, false },
+		{ "row_bio", "Строки информации о профиле", "О себе / Описание", false, false },
+		{ "row_username", "Строки информации о профиле", "Имя пользователя (@username / ссылка)", false, false },
+		{ "row_birthday", "Строки информации о профиле", "День рождения", false, false },
+		{ "row_personal_channel", "Строки информации о профиле", "Личный канал в профиле", false, false },
+		{ "row_business_hours", "Строки информации о профиле", "Часы работы (Telegram Бизнес)", false, false },
+		{ "row_business_location", "Строки информации о профиле", "Адрес / Геолокация", false, false },
+		{ "row_note", "Строки информации о профиле", "Заметка о контакте", false, true },
+		{ "row_id_dc", "Строки информации о профиле", "ID пользователя и Дата-центр (DC)", false, false },
+		{ "row_reg_date", "Строки информации о профиле", "Кнопка даты регистрации аккаунта", false, false },
+		{ "row_integrations", "Строки информации о профиле", "Интеграции профиля MediaTok (Steam, SoundCloud, VK...)", false, false },
+
+		// Разделы и вкладки медиа/подарков/историй
+		{ "sec_gifts", "Разделы и вкладки профиля", "Раздел и вкладка «Подарки»", false, false },
+		{ "sec_stories", "Разделы и вкладки профиля", "Раздел и вкладка «Все истории»", false, false },
+		{ "sec_story_archive", "Разделы и вкладки профиля", "Раздел «Архив историй»", true, false },
+		{ "sec_story_albums", "Разделы и вкладки профиля", "Панель альбомов историй («Добавить альбом»)", true, false },
+		{ "sec_saved_music", "Разделы и вкладки профиля", "Вкладка «Музыка / Сохранённое»", false, false },
+		{ "sec_common_groups", "Разделы и вкладки профиля", "Вкладка «Общие группы»", false, true },
+		{ "sec_similar_channels", "Разделы и вкладки профиля", "Вкладка «Похожие каналы»", false, true },
+
+		// Нижние кнопки управления контактом
+		{ "bot_search_my_msgs", "Нижние действия в профиле", "Строка «Мои сообщения в чате»", false, false },
+		{ "bot_share_contact", "Нижние действия в профиле", "Кнопка «Поделиться контактом»", false, true },
+		{ "bot_mediatok_note", "Нижние действия в профиле", "Кнопка «Личная заметка MediaTok»", false, true },
+		{ "bot_edit_contact", "Нижние действия в профиле", "Кнопка «Изменить контакт»", false, true },
+		{ "bot_delete_contact", "Нижние действия в профиле", "Кнопка «Удалить контакт»", false, true },
+		{ "bot_block_user", "Нижние действия в профиле", "Кнопка «Заблокировать»", false, true },
+		{ "bot_report", "Нижние действия в профиле", "Кнопка «Пожаловаться»", false, true },
+	};
+	return kItems;
+}
+
+struct SettingsRowCatalogItem {
+	const char *key;
+	const char *title;
+};
+
+const std::vector<SettingsRowCatalogItem> &SettingsRowsCatalog() {
+	static const std::vector<SettingsRowCatalogItem> kRows = {
+		{ "cover", "Шапка профиля в Настройках (аватар, имя, ID, @username)" },
+		{ "my_account", "Мой профиль" },
+		{ "notifications", "Уведомления и звуки" },
+		{ "privacy", "Конфиденциальность" },
+		{ "chat_settings", "Настройки чатов (Оформление)" },
+		{ "folders", "Папки с чатами" },
+		{ "advanced", "Продвинутые настройки (Данные и память)" },
+		{ "devices", "Устройства и Звонки" },
+		{ "power_saving", "Энергосбережение" },
+		{ "language", "Язык" },
+		{ "interface_scale", "Масштаб интерфейса" },
+		{ "premium", "Telegram Premium" },
+		{ "stars", "Мои звёзды" },
+		{ "ton", "Мой TON (Кошелёк)" },
+		{ "business", "Telegram для бизнеса" },
+		{ "send_gift", "Отправить подарок" },
+		{ "faq", "Вопросы о Telegram" },
+		{ "features", "Возможности Telegram" },
+		{ "ask_question", "Задать вопрос" },
+	};
+	return kRows;
+}
+
+struct ProfileVisibilityState {
+	bool loaded = false;
+	bool tempReveal = false;
+	std::set<QString> directHidden;
+	std::vector<ProfileTemplateEntry> templates;
+	std::set<QString> hiddenSettingsRows;
+};
+
+ProfileVisibilityState &ProfileVisState() {
+	static ProfileVisibilityState state;
+	return state;
+}
+
+rpl::event_stream<> &SettingsRowsChangedStream() {
+	static rpl::event_stream<> stream;
+	return stream;
+}
+
+void EnsureProfileVisLoaded() {
+	auto &s = ProfileVisState();
+	if (s.loaded) return;
+	s.loaded = true;
+	const auto obj = ReadJsonObject(ProfileVisibilityConfigPath());
+	s.directHidden.clear();
+	for (const auto &v : obj.value(u"directHidden"_q).toArray()) {
+		const auto k = v.toString().trimmed();
+		if (!k.isEmpty()) s.directHidden.insert(k);
+	}
+	s.templates.clear();
+	for (const auto &v : obj.value(u"templates"_q).toArray()) {
+		const auto to = v.toObject();
+		ProfileTemplateEntry e;
+		e.id = to.value(u"id"_q).toString().trimmed();
+		e.name = to.value(u"name"_q).toString().trimmed();
+		e.enabled = to.value(u"enabled"_q).toBool(false);
+		for (const auto &hk : to.value(u"hiddenKeys"_q).toArray()) {
+			const auto k = hk.toString().trimmed();
+			if (!k.isEmpty()) e.hiddenKeys.insert(k);
+		}
+		if (!e.id.isEmpty() && !e.name.isEmpty()) {
+			s.templates.push_back(std::move(e));
+		}
+	}
+	s.hiddenSettingsRows.clear();
+	for (const auto &v : obj.value(u"hiddenSettingsRows"_q).toArray()) {
+		const auto k = v.toString().trimmed();
+		if (!k.isEmpty()) s.hiddenSettingsRows.insert(k);
+	}
+}
+
+void SaveProfileVisState() {
+	EnsureProfileVisLoaded();
+	const auto &s = ProfileVisState();
+	QJsonArray directArr;
+	for (const auto &k : s.directHidden) directArr.append(k);
+	QJsonArray tplArr;
+	for (const auto &t : s.templates) {
+		QJsonObject to;
+		to.insert(u"id"_q, t.id);
+		to.insert(u"name"_q, t.name);
+		to.insert(u"enabled"_q, t.enabled);
+		QJsonArray hArr;
+		for (const auto &k : t.hiddenKeys) hArr.append(k);
+		to.insert(u"hiddenKeys"_q, hArr);
+		tplArr.append(to);
+	}
+	QJsonArray setArr;
+	for (const auto &k : s.hiddenSettingsRows) setArr.append(k);
+
+	QJsonObject root;
+	root.insert(u"directHidden"_q, directArr);
+	root.insert(u"templates"_q, tplArr);
+	root.insert(u"hiddenSettingsRows"_q, setArr);
+	WriteJsonAtomic(ProfileVisibilityConfigPath(), root);
+	SettingsRowsChangedStream().fire({});
+	RepaintAllTopLevelWidgets();
+}
+
+[[nodiscard]] QString ExportTemplateShareCode(const QString &name, const std::set<QString> &hiddenKeys) {
+	QJsonObject obj;
+	obj.insert(u"v"_q, 1);
+	obj.insert(u"name"_q, name.trimmed().isEmpty() ? u"Мой шаблон"_q : name.trimmed());
+	QJsonArray arr;
+	for (const auto &k : hiddenKeys) arr.append(k);
+	obj.insert(u"hidden"_q, arr);
+	const auto b64 = QJsonDocument(obj).toJson(QJsonDocument::Compact).toBase64(
+		QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+	return u"mt-profile-tpl://"_q + QString::fromLatin1(b64);
+}
+
+[[nodiscard]] std::optional<ProfileTemplateEntry> ImportTemplateShareCode(const QString &rawCode) {
+	auto s = rawCode.trimmed();
+	if (!s.startsWith(u"mt-profile-tpl://"_q, Qt::CaseInsensitive)) {
+		return std::nullopt;
+	}
+	const auto b64 = s.mid(QStringLiteral("mt-profile-tpl://").size()).trimmed().toLatin1();
+	const auto jsonBytes = QByteArray::fromBase64(b64, QByteArray::Base64UrlEncoding);
+	const auto doc = QJsonDocument::fromJson(jsonBytes);
+	if (!doc.isObject()) {
+		return std::nullopt;
+	}
+	const auto obj = doc.object();
+	ProfileTemplateEntry out;
+	out.id = u"tpl_%1_%2"_q.arg(QDateTime::currentMSecsSinceEpoch()).arg(base::RandomValue<uint32>() % 10000);
+	out.name = obj.value(u"name"_q).toString().trimmed().left(48);
+	if (out.name.isEmpty()) out.name = u"Импортированный шаблон"_q;
+	out.enabled = true;
+	const auto arr = obj.value(u"hidden"_q).isArray()
+		? obj.value(u"hidden"_q).toArray()
+		: obj.value(u"hiddenKeys"_q).toArray();
+	for (const auto &v : arr) {
+		const auto k = v.toString().trimmed();
+		if (!k.isEmpty()) out.hiddenKeys.insert(k);
+	}
+	return out;
+}
+
+} // namespace
+
+bool IsProfileButtonsTempRevealed() {
+	return ProfileVisState().tempReveal;
+}
+
+void ToggleProfileButtonsTempReveal(Window::SessionController *controller) {
+	auto &s = ProfileVisState();
+	s.tempReveal = !s.tempReveal;
+	RepaintAllTopLevelWidgets();
+	if (controller) {
+		controller->showToast(s.tempReveal
+			? u"Скрытые элементы шапки профиля временно показаны"_q
+			: u"Скрытие элементов профиля снова активно"_q);
+	}
+}
+
+bool IsProfileElementHidden(const QString &key, bool isOwnProfile) {
+	EnsureProfileVisLoaded();
+	const auto &s = ProfileVisState();
+	if (s.tempReveal && (key.startsWith(u"top_"_q) || key.startsWith(u"act_"_q))) {
+		return false;
+	}
+	for (const auto &item : ProfileElementCatalog()) {
+		if (key == QLatin1String(item.key)) {
+			if (item.ownOnly && !isOwnProfile) return false;
+			if (item.otherOnly && isOwnProfile) return false;
+			break;
+		}
+	}
+	if (s.directHidden.find(key) != s.directHidden.end()) {
+		return true;
+	}
+	for (const auto &t : s.templates) {
+		if (t.enabled && t.hiddenKeys.find(key) != t.hiddenKeys.end()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void SetProfileElementHidden(const QString &key, bool hidden) {
+	EnsureProfileVisLoaded();
+	auto &s = ProfileVisState();
+	if (hidden) {
+		s.directHidden.insert(key);
+	} else {
+		s.directHidden.erase(key);
+		for (auto &t : s.templates) {
+			if (t.enabled) {
+				t.hiddenKeys.erase(key);
+			}
+		}
+	}
+	SaveProfileVisState();
+}
+
+void ResetAllProfileElementsVisible() {
+	EnsureProfileVisLoaded();
+	auto &s = ProfileVisState();
+	s.directHidden.clear();
+	s.tempReveal = false;
+	for (auto &t : s.templates) {
+		t.enabled = false;
+	}
+	SaveProfileVisState();
+}
+
+QString ProfileConstructorSummary() {
+	EnsureProfileVisLoaded();
+	const auto &s = ProfileVisState();
+	std::set<QString> merged = s.directHidden;
+	int activeTpls = 0;
+	for (const auto &t : s.templates) {
+		if (t.enabled) {
+			++activeTpls;
+			merged.insert(t.hiddenKeys.begin(), t.hiddenKeys.end());
+		}
+	}
+	if (merged.empty()) {
+		return u"Стандарт (все кнопки)"_q;
+	}
+	if (activeTpls > 0) {
+		return u"Шаблонов: %1 (скрыто %2)"_q.arg(activeTpls).arg(merged.size());
+	}
+	return u"Скрыто: %1"_q.arg(merged.size());
+}
+
+void ShowProfileTemplatesManagerBox(not_null<Window::SessionController*> controller) {
+	EnsureProfileVisLoaded();
+	const auto weakCtrl = base::make_weak(controller);
+
+	auto openTemplateBuilder = [=](std::optional<int> editIndex) {
+		const auto ctrl = weakCtrl.get();
+		if (!ctrl) return;
+		EnsureProfileVisLoaded();
+		ProfileTemplateEntry initial;
+		if (editIndex && *editIndex >= 0 && *editIndex < int(ProfileVisState().templates.size())) {
+			initial = ProfileVisState().templates[*editIndex];
+		} else {
+			initial.id = u"tpl_%1"_q.arg(QDateTime::currentMSecsSinceEpoch());
+			initial.name = u"Мой шаблон %1"_q.arg(ProfileVisState().templates.size() + 1);
+			initial.hiddenKeys = ProfileVisState().directHidden;
+			initial.enabled = true;
+		}
+		const auto workingSet = std::make_shared<std::set<QString>>(initial.hiddenKeys);
+
+		ctrl->show(Box([=](not_null<Ui::GenericBox*> bbox) {
+			bbox->setTitle(rpl::single(editIndex ? u"Редактор шаблона профиля"_q : u"Создать свой шаблон профиля"_q));
+			bbox->setWidth(st::boxWideWidth);
+			const auto layout = bbox->verticalLayout();
+			const auto nameField = bbox->addRow(object_ptr<Ui::InputField>(
+				layout,
+				st::defaultInputField,
+				rpl::single(u"Название шаблона"_q),
+				initial.name));
+
+			bbox->addRow(object_ptr<Ui::FlatLabel>(
+				layout,
+				rpl::single(u"Отметьте галочками элементы, которые должны ОСТАВАТЬСЯ ВИДИМЫМИ. Снятая галочка скрывает кнопку или строку при включении шаблона."_q),
+				st::boxDividerLabel));
+
+			QString lastCat;
+			for (const auto &item : ProfileElementCatalog()) {
+				const QString cat = QString::fromUtf8(item.category);
+				const QString key = QString::fromUtf8(item.key);
+				const QString title = QString::fromUtf8(item.title);
+				if (cat != lastCat) {
+					lastCat = cat;
+					Ui::AddSkip(layout);
+					Ui::AddSubsectionTitle(layout, rpl::single(cat));
+				}
+				const bool currentlyVisible = (workingSet->find(key) == workingSet->end());
+				const auto cb = bbox->addRow(object_ptr<Ui::Checkbox>(
+					layout,
+					title,
+					currentlyVisible,
+					st::defaultBoxCheckbox));
+				cb->checkedChanges() | rpl::on_next([=](bool visible) {
+					if (visible) {
+						workingSet->erase(key);
+					} else {
+						workingSet->insert(key);
+					}
+				}, cb->lifetime());
+			}
+
+			bbox->addButton(tr::lng_settings_save(), [=] {
+				EnsureProfileVisLoaded();
+				ProfileTemplateEntry saved = initial;
+				saved.name = nameField->getLastText().trimmed().left(48);
+				if (saved.name.isEmpty()) saved.name = u"Свой шаблон"_q;
+				saved.hiddenKeys = *workingSet;
+				saved.enabled = true;
+				auto &list = ProfileVisState().templates;
+				if (editIndex && *editIndex >= 0 && *editIndex < int(list.size())) {
+					list[*editIndex] = std::move(saved);
+				} else {
+					list.push_back(std::move(saved));
+				}
+				SaveProfileVisState();
+				bbox->closeBox();
+				if (const auto c = weakCtrl.get()) {
+					c->showToast(u"Шаблон сохранён и включён"_q);
+					ShowProfileTemplatesManagerBox(c);
+				}
+			});
+			bbox->addLeftButton(tr::lng_cancel(), [=] { bbox->closeBox(); });
+		}));
+	};
+
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(u"Свои шаблоны профиля (мультивыбор)"_q));
+		box->setWidth(st::boxWideWidth);
+		const QPointer<Ui::GenericBox> weakBox = box.get();
+		const auto container = box->verticalLayout();
+
+		auto reopen = [=] {
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				ShowProfileTemplatesManagerBox(c);
+			}
+		};
+
+		box->addRow(object_ptr<Ui::FlatLabel>(
+			container,
+			rpl::single(u"Можно включать сразу несколько шаблонов одновременно — их скрытые элементы объединяются. Любым шаблоном можно поделиться кодом mt-profile-tpl://."_q),
+			st::boxLabel));
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"+ Создать новый шаблон в удобном конструкторе..."_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (weakBox) weakBox->closeBox();
+			openTemplateBuilder(std::nullopt);
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Импортировать шаблон mt-profile-tpl:// из буфера обмена"_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			const auto clip = QGuiApplication::clipboard()
+				? QGuiApplication::clipboard()->text().trimmed()
+				: QString();
+			const auto parsed = ImportTemplateShareCode(clip);
+			if (!parsed) {
+				if (const auto c = weakCtrl.get()) {
+					c->showToast(u"В буфере обмена нет кода mt-profile-tpl://"_q);
+				}
+				return;
+			}
+			EnsureProfileVisLoaded();
+			ProfileVisState().templates.push_back(*parsed);
+			SaveProfileVisState();
+			if (const auto c = weakCtrl.get()) {
+				c->showToast(u"Импортирован и включён шаблон «%1»"_q.arg(parsed->name));
+			}
+			reopen();
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Скопировать текущие настройки как код mt-profile-tpl://"_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			EnsureProfileVisLoaded();
+			std::set<QString> merged = ProfileVisState().directHidden;
+			for (const auto &t : ProfileVisState().templates) {
+				if (t.enabled) merged.insert(t.hiddenKeys.begin(), t.hiddenKeys.end());
+			}
+			const auto code = ExportTemplateShareCode(u"MediaTok Profile"_q, merged);
+			if (auto *cb = QGuiApplication::clipboard()) {
+				cb->setText(code);
+			}
+			if (const auto c = weakCtrl.get()) {
+				c->showToast(u"Код mt-profile-tpl:// скопирован в буфер обмена"_q);
+			}
+		});
+
+		Ui::AddSkip(container);
+		Ui::AddDivider(container);
+		Ui::AddSkip(container);
+		Ui::AddSubsectionTitle(
+			container,
+			rpl::single(u"Мои шаблоны (%1)"_q.arg(ProfileVisState().templates.size())));
+
+		if (ProfileVisState().templates.empty()) {
+			box->addRow(object_ptr<Ui::FlatLabel>(
+				container,
+				rpl::single(u"У вас пока нет сохранённых шаблонов. Нажмите «Создать новый шаблон» выше или импортируйте код mt-profile-tpl://."_q),
+				st::boxDividerLabel));
+		} else {
+			for (int i = 0; i < int(ProfileVisState().templates.size()); ++i) {
+				const auto tpl = ProfileVisState().templates[i];
+				const auto cb = box->addRow(object_ptr<Ui::Checkbox>(
+					container,
+					u"%1 (скрывает %2 элем.)"_q.arg(tpl.name).arg(tpl.hiddenKeys.size()),
+					tpl.enabled,
+					st::defaultBoxCheckbox));
+				cb->checkedChanges() | rpl::on_next([=](bool on) {
+					EnsureProfileVisLoaded();
+					if (i >= 0 && i < int(ProfileVisState().templates.size())) {
+						ProfileVisState().templates[i].enabled = on;
+						SaveProfileVisState();
+					}
+				}, cb->lifetime());
+
+				const auto actionsRow = container->add(object_ptr<Ui::SettingsButton>(
+					container,
+					rpl::single(u"   Изменить / Поделиться / Удалить «%1»..."_q.arg(tpl.name)),
+					st::settingsButtonNoIcon));
+				actionsRow->setClickedCallback([=] {
+					const auto c = weakCtrl.get();
+					if (!c) return;
+					c->show(Box([=](not_null<Ui::GenericBox*> abox) {
+						abox->setTitle(rpl::single(tpl.name));
+						const QPointer<Ui::GenericBox> weakABox = abox.get();
+						const auto body = abox->verticalLayout();
+						body->add(object_ptr<Ui::SettingsButton>(
+							body,
+							rpl::single(u"Редактировать элементы шаблона..."_q),
+							st::infoProfileButton))->setClickedCallback([=] {
+							if (weakABox) weakABox->closeBox();
+							if (weakBox) weakBox->closeBox();
+							openTemplateBuilder(i);
+						});
+						body->add(object_ptr<Ui::SettingsButton>(
+							body,
+							rpl::single(u"Скопировать код mt-profile-tpl:// для отправки"_q),
+							st::infoProfileButton))->setClickedCallback([=] {
+							if (auto *clip = QGuiApplication::clipboard()) {
+								clip->setText(ExportTemplateShareCode(tpl.name, tpl.hiddenKeys));
+							}
+							if (weakABox) weakABox->closeBox();
+							if (const auto ctrlNow = weakCtrl.get()) {
+								ctrlNow->showToast(u"Код шаблона «%1» скопирован"_q.arg(tpl.name));
+							}
+						});
+						body->add(object_ptr<Ui::SettingsButton>(
+							body,
+							rpl::single(u"Удалить этот шаблон"_q),
+							st::infoBlockButton))->setClickedCallback([=] {
+							EnsureProfileVisLoaded();
+							if (i >= 0 && i < int(ProfileVisState().templates.size())) {
+								ProfileVisState().templates.erase(ProfileVisState().templates.begin() + i);
+								SaveProfileVisState();
+							}
+							if (weakABox) weakABox->closeBox();
+							reopen();
+						});
+						abox->addButton(tr::lng_cancel(), [=] {
+							if (weakABox) weakABox->closeBox();
+						});
+					}));
+				});
+			}
+		}
+
+		box->addButton(rpl::single(u"Назад в конструктор"_q), [=] {
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				ShowProfileConstructorBox(c);
+			}
+		});
+		box->addLeftButton(rpl::single(u"Закрыть"_q), [=] {
+			if (weakBox) weakBox->closeBox();
+		});
+	}));
+}
+
+void ShowProfileConstructorBox(not_null<Window::SessionController*> controller) {
+	EnsureProfileVisLoaded();
+	const auto weakCtrl = base::make_weak(controller);
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(u"Конструктор профиля"_q));
+		box->setWidth(st::boxWideWidth);
+		const QPointer<Ui::GenericBox> weakBox = box.get();
+		const auto container = box->verticalLayout();
+
+		auto reopen = [=] {
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				ShowProfileConstructorBox(c);
+			}
+		};
+
+		box->addRow(object_ptr<Ui::FlatLabel>(
+			container,
+			rpl::single(u"Управляйте видимостью любой кнопки, надписи и раздела в своём и чужих профилях. Подсказка: правый клик или долгое зажатие по пустому месту шапки профиля временно возвращает скрытые верхние кнопки."_q),
+			st::boxLabel));
+
+		Ui::AddSkip(container);
+		Ui::AddSubsectionTitle(container, rpl::single(u"Быстрые пресеты и свои шаблоны"_q));
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Стандарт — показать абсолютно все кнопки и строки"_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			ResetAllProfileElementsVisible();
+			if (const auto c = weakCtrl.get()) {
+				c->showToast(u"Все кнопки и разделы профиля включены"_q);
+			}
+			reopen();
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Пресет «Минимализм» (без летящих NFT, рейтинга, архива и лишних кнопок)"_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			EnsureProfileVisLoaded();
+			ResetAllProfileElementsVisible();
+			for (const char *k : {
+				"top_floating_gifts", "top_rating", "top_balance_pill",
+				"act_gift", "act_post_story", "sec_story_archive",
+				"sec_similar_channels", "bot_share_contact", "bot_report"
+			}) {
+				ProfileVisState().directHidden.insert(QString::fromLatin1(k));
+			}
+			SaveProfileVisState();
+			if (const auto c = weakCtrl.get()) {
+				c->showToast(u"Применён пресет «Минимализм»"_q);
+			}
+			reopen();
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Пресет «Аноним / Скриншот» (скрыть номер, @юз, ID/DC, дату рега и баланс)"_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			EnsureProfileVisLoaded();
+			ResetAllProfileElementsVisible();
+			for (const char *k : {
+				"row_phone", "row_username", "row_id_dc", "row_reg_date",
+				"top_qr", "top_balance_pill", "row_business_location"
+			}) {
+				ProfileVisState().directHidden.insert(QString::fromLatin1(k));
+			}
+			SaveProfileVisState();
+			if (const auto c = weakCtrl.get()) {
+				c->showToast(u"Применён пресет «Аноним / Скриншот»"_q);
+			}
+			reopen();
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Свои шаблоны: создание, мультивыбор и обмен mt-profile-tpl://..."_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				ShowProfileTemplatesManagerBox(c);
+			}
+		});
+
+		QString lastCategory;
+		for (const auto &item : ProfileElementCatalog()) {
+			const QString cat = QString::fromUtf8(item.category);
+			const QString key = QString::fromUtf8(item.key);
+			const QString title = QString::fromUtf8(item.title);
+			if (cat != lastCategory) {
+				lastCategory = cat;
+				Ui::AddSkip(container);
+				Ui::AddDivider(container);
+				Ui::AddSkip(container);
+				Ui::AddSubsectionTitle(container, rpl::single(cat));
+			}
+			const bool isHiddenNow = IsProfileElementHidden(key, !item.otherOnly);
+			const auto toggleBtn = container->add(object_ptr<Ui::SettingsButton>(
+				container,
+				rpl::single(title),
+				st::settingsButtonNoIcon));
+			toggleBtn->toggleOn(rpl::single(!isHiddenNow));
+			toggleBtn->toggledChanges() | rpl::on_next([=](bool visible) {
+				SetProfileElementHidden(key, !visible);
+			}, toggleBtn->lifetime());
+		}
+
+		box->addButton(rpl::single(u"Готово"_q), [=] {
+			if (weakBox) weakBox->closeBox();
+		});
+	}));
+}
+
+bool IsSettingsMainRowHidden(const QString &rowKey) {
+	EnsureProfileVisLoaded();
+	const auto &s = ProfileVisState().hiddenSettingsRows;
+	return s.find(rowKey) != s.end();
+}
+
+void SetSettingsMainRowHidden(const QString &rowKey, bool hidden) {
+	EnsureProfileVisLoaded();
+	auto &s = ProfileVisState().hiddenSettingsRows;
+	if (hidden) {
+		s.insert(rowKey);
+	} else {
+		s.erase(rowKey);
+	}
+	SaveProfileVisState();
+}
+
+void ResetAllSettingsMainRowsVisible() {
+	EnsureProfileVisLoaded();
+	ProfileVisState().hiddenSettingsRows.clear();
+	SaveProfileVisState();
+}
+
+rpl::producer<bool> SettingsMainRowShownValue(const QString &rowKey) {
+	return SettingsRowsChangedStream().events_starting_with({}) | rpl::map([=] {
+		return !IsSettingsMainRowHidden(rowKey);
+	});
+}
+
+QString SettingsTabTogglesSummary() {
+	EnsureProfileVisLoaded();
+	const int n = int(ProfileVisState().hiddenSettingsRows.size());
+	return n == 0 ? u"Все показаны"_q : u"Скрыто: %1"_q.arg(n);
+}
+
+void ShowSettingsTabTogglesBox(not_null<Window::SessionController*> controller) {
+	EnsureProfileVisLoaded();
+	const auto weakCtrl = base::make_weak(controller);
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(u"Пункты вкладки Настройки"_q));
+		box->setWidth(st::boxWideWidth);
+		const QPointer<Ui::GenericBox> weakBox = box.get();
+		const auto container = box->verticalLayout();
+
+		box->addRow(object_ptr<Ui::FlatLabel>(
+			container,
+			rpl::single(u"Включайте и скрывайте любые строки главного экрана Настроек прямыми тумблерами. Кнопка настроек MediaTok остаётся доступной всегда."_q),
+			st::boxLabel));
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Показать все пункты (Стандарт)"_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			ResetAllSettingsMainRowsVisible();
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				c->showToast(u"Все пункты главного экрана Настроек включены"_q);
+				ShowSettingsTabTogglesBox(c);
+			}
+		});
+
+		Ui::AddSkip(container);
+		Ui::AddSubsectionTitle(container, rpl::single(u"Видимость пунктов"_q));
+
+		for (const auto &row : SettingsRowsCatalog()) {
+			const QString key = QString::fromUtf8(row.key);
+			const QString title = QString::fromUtf8(row.title);
+			const auto btn = container->add(object_ptr<Ui::SettingsButton>(
+				container,
+				rpl::single(title),
+				st::settingsButtonNoIcon));
+			btn->toggleOn(rpl::single(!IsSettingsMainRowHidden(key)));
+			btn->toggledChanges() | rpl::on_next([=](bool shown) {
+				SetSettingsMainRowHidden(key, !shown);
+			}, btn->lifetime());
+		}
+
+		box->addButton(rpl::single(u"Готово"_q), [=] {
+			if (weakBox) weakBox->closeBox();
+		});
+	}));
+}
+
+// ============================================================================
+// Mass Delete Own Messages Overhaul (All-Time DM/Group Walk, Exact Seconds
+// Duration Parser, Direction Picker, Floating Stop Pill, and Deletion Log)
+// ============================================================================
+
+namespace {
+
+[[nodiscard]] QString MassDeleteLogPath() {
+	return cWorkingDir() + u"tdata/mediatok_mass_delete_log.json"_q;
+}
+
+void AppendMassDeleteLogEntry(
+		const QString &chatTitle,
+		int64 dialogId,
+		const QString &scopeTitle,
+		int deletedCount,
+		bool stoppedByUser,
+		const QStringList &sampleSnippets) {
+	auto root = ReadJsonObject(MassDeleteLogPath());
+	auto arr = root.value(u"entries"_q).toArray();
+	QJsonObject entry;
+	entry.insert(u"ts"_q, QDateTime::currentDateTime().toString(u"yyyy-MM-dd HH:mm:ss"_q));
+	entry.insert(u"chat"_q, chatTitle);
+	entry.insert(u"dialogId"_q, QString::number(dialogId));
+	entry.insert(u"scope"_q, scopeTitle);
+	entry.insert(u"deleted"_q, deletedCount);
+	entry.insert(u"stopped"_q, stoppedByUser);
+	QJsonArray snips;
+	for (const auto &s : sampleSnippets) {
+		snips.append(s);
+	}
+	entry.insert(u"samples"_q, snips);
+
+	QJsonArray nextArr;
+	nextArr.append(entry);
+	for (int i = 0; i < arr.size() && i < 199; ++i) {
+		nextArr.append(arr[i]);
+	}
+	root.insert(u"entries"_q, nextArr);
+	WriteJsonAtomic(MassDeleteLogPath(), root);
+}
+
+[[nodiscard]] std::optional<int64> ParseCompoundExactSeconds(const QString &raw) {
+	const auto clean = raw.trimmed().toLower();
+	if (clean.isEmpty()) {
+		return std::nullopt;
+	}
+	static const QRegularExpression kTokenRe(
+		uR"((\d+)\s*(мес(?:яц(?:ев|а)?)?|mo(?:nths?)?|нед(?:ел[ьия])?|w(?:eeks?)?|д(?:н(?:ей|я)|ень)?|d(?:ays?)?|ч(?:ас(?:ов|а)?)?|h(?:ours?|r)?|м(?:ин(?:ут[аы]?)?)?|m(?:in(?:utes?)?)?|с(?:ек(?:унд[аы]?)?)?|s(?:ec(?:onds?)?)?)?)"_q,
+		QRegularExpression::CaseInsensitiveOption);
+
+	int64 totalSec = 0;
+	int matchedChars = 0;
+	auto it = kTokenRe.globalMatch(clean);
+	while (it.hasNext()) {
+		const auto m = it.next();
+		bool ok = false;
+		const int64 val = m.captured(1).toLongLong(&ok);
+		if (!ok || val < 0) continue;
+		const auto unit = m.captured(2).trimmed();
+		int64 mult = 1;
+		if (unit.startsWith(u"мес"_q) || unit.startsWith(u"mo"_q)) {
+			mult = 30LL * 86400LL;
+		} else if (unit.startsWith(u"нед"_q) || unit.startsWith(u"w"_q)) {
+			mult = 7LL * 86400LL;
+		} else if (unit.startsWith(u"д"_q) || unit.startsWith(u"d"_q)) {
+			mult = 86400LL;
+		} else if (unit.startsWith(u"ч"_q) || unit.startsWith(u"h"_q)) {
+			mult = 3600LL;
+		} else if (unit.startsWith(u"м"_q) || unit.startsWith(u"m"_q)) {
+			mult = 60LL;
+		} else {
+			mult = 1LL;
+		}
+		if (val > (100LL * 365LL * 86400LL) / mult) {
+			totalSec = 100LL * 365LL * 86400LL;
+		} else {
+			totalSec += val * mult;
+		}
+		matchedChars += m.capturedLength();
+	}
+	if (matchedChars == 0 || totalSec <= 0) {
+		return std::nullopt;
+	}
+	return totalSec;
+}
+
+[[nodiscard]] QString FormatExactSecondsHuman(int64 sec) {
+	if (sec <= 0) return u"0 сек"_q;
+	QStringList parts;
+	const int64 months = sec / (30LL * 86400LL);
+	sec %= (30LL * 86400LL);
+	const int64 days = sec / 86400LL;
+	sec %= 86400LL;
+	const int64 hours = sec / 3600LL;
+	sec %= 3600LL;
+	const int64 mins = sec / 60LL;
+	const int64 secs = sec % 60LL;
+	if (months > 0) parts << u"%1 мес."_q.arg(months);
+	if (days > 0) parts << u"%1 дн."_q.arg(days);
+	if (hours > 0) parts << u"%1 ч."_q.arg(hours);
+	if (mins > 0) parts << u"%1 мин."_q.arg(mins);
+	if (secs > 0 || parts.isEmpty()) parts << u"%1 сек."_q.arg(secs);
+	return parts.join(' ');
+}
+
+struct ActiveMassDeleteJob {
+	bool cancelled = false;
+	int scanned = 0;
+	int collected = 0;
+	int deleted = 0;
+	QString phaseText;
+	QPointer<Ui::RpWidget> pillWidget;
+	Fn<void()> refreshPill;
+	Fn<void()> closePill;
+};
+
+void AttachMassDeleteFloatingPill(
+		not_null<Window::SessionController*> controller,
+		std::shared_ptr<ActiveMassDeleteJob> job,
+		const QString &chatTitle) {
+	QWidget *host = controller->window().widget().get();
+	if (!host) return;
+
+	auto *pill = new Ui::RpWidget(host);
+	job->pillWidget = pill;
+	const int pillW = style::ConvertScale(410);
+	const int pillH = style::ConvertScale(48);
+
+	auto reposition = [=] {
+		if (!job->pillWidget || !job->pillWidget->parentWidget()) return;
+		const int pw = job->pillWidget->parentWidget()->width();
+		const int w = std::min(pillW, std::max(260, pw - 24));
+		job->pillWidget->setGeometry((pw - w) / 2, style::ConvertScale(56), w, pillH);
+		job->pillWidget->raise();
+	};
+
+	auto *stopBtn = Ui::CreateChild<Ui::RoundButton>(
+		pill,
+		rpl::single(u"Остановить"_q),
+		st::defaultLightButton);
+	stopBtn->setFullRadius(true);
+	stopBtn->show();
+	stopBtn->setClickedCallback([=] {
+		job->cancelled = true;
+		job->phaseText = u"Остановлено пользователем"_q;
+		if (job->refreshPill) job->refreshPill();
+	});
+
+	pill->sizeValue() | rpl::on_next([=](QSize sz) {
+		stopBtn->moveToRight(
+			style::ConvertScale(10),
+			(sz.height() - stopBtn->height()) / 2,
+			sz.width());
+	}, pill->lifetime());
+
+	pill->paintRequest() | rpl::on_next([=] {
+		if (!job->pillWidget) return;
+		QPainter p(job->pillWidget.data());
+		p.setRenderHint(QPainter::Antialiasing, true);
+		const QRect r = job->pillWidget->rect();
+		QPainterPath bgPath;
+		bgPath.addRoundedRect(r.adjusted(1, 1, -1, -1), 14, 14);
+		p.fillPath(bgPath, st::boxBg->c);
+		p.setPen(QPen(st::windowSubTextFg->c, 1.0));
+		p.drawPath(bgPath);
+
+		const int textMaxW = std::max(60, r.width() - stopBtn->width() - style::ConvertScale(32));
+		p.setFont(st::semiboldFont);
+		p.setPen(st::windowFg->c);
+		const QString topLine = u"Удаление моих сообщений: %1"_q.arg(chatTitle);
+		p.drawText(
+			QRect(style::ConvertScale(14), style::ConvertScale(6), textMaxW, style::ConvertScale(18)),
+			Qt::AlignLeft | Qt::AlignVCenter,
+			p.fontMetrics().elidedText(topLine, Qt::ElideRight, textMaxW));
+
+		p.setFont(st::normalFont);
+		p.setPen(st::windowSubTextFg->c);
+		const QString subLine = job->phaseText.isEmpty()
+			? u"Найдено: %1 | Удалено: %2"_q.arg(job->collected).arg(job->deleted)
+			: job->phaseText;
+		p.drawText(
+			QRect(style::ConvertScale(14), style::ConvertScale(24), textMaxW, style::ConvertScale(18)),
+			Qt::AlignLeft | Qt::AlignVCenter,
+			p.fontMetrics().elidedText(subLine, Qt::ElideRight, textMaxW));
+	}, pill->lifetime());
+
+	host->installEventFilter(pill);
+	QObject::connect(host, &QObject::destroyed, pill, [=] {
+		job->pillWidget = nullptr;
+	});
+
+	job->refreshPill = [=] {
+		if (job->pillWidget) {
+			reposition();
+			job->pillWidget->update();
+		}
+	};
+	job->closePill = [=] {
+		if (job->pillWidget) {
+			job->pillWidget->hide();
+			job->pillWidget->deleteLater();
+			job->pillWidget = nullptr;
+		}
+	};
+
+	pill->show();
+	reposition();
+}
+
+void StartMassDeleteJob(
+		not_null<Window::SessionController*> controller,
+		not_null<PeerData*> peer,
+		TimeId sinceDate,
+		bool mediaOnly,
+		bool oldestFirst,
+		MsgId topicRootId,
+		const QString &scopeLabel) {
+	const auto session = &peer->session();
+	const auto weakSession = base::make_weak(session);
+	const auto weakCtrl = base::make_weak(controller);
+	const auto peerId = peer->id;
+	const int64 dialogId = VisualDialogId(peer);
+	const QString chatTitle = peer->name();
+
+	auto job = std::make_shared<ActiveMassDeleteJob>();
+	job->phaseText = u"Сканирование истории чата..."_q;
+	AttachMassDeleteFloatingPill(controller, job, chatTitle);
+
+	auto collected = std::make_shared<std::vector<MsgId>>();
+	auto seenIds = std::make_shared<std::unordered_set<int64>>();
+	auto snippets = std::make_shared<QStringList>();
+	auto usedSearchFallback = std::make_shared<bool>(false);
+
+	const auto removeNext = std::make_shared<Fn<void(int)>>();
+	const auto requestNext = std::make_shared<Fn<void(MsgId, bool)>>();
+	const auto finishJob = std::make_shared<Fn<void()>>();
+
+	*finishJob = [=] {
+		AppendMassDeleteLogEntry(
+			chatTitle,
+			dialogId,
+			scopeLabel,
+			job->deleted,
+			job->cancelled,
+			*snippets);
+		if (job->closePill) {
+			job->closePill();
+		}
+		if (const auto ctrl = weakCtrl.get()) {
+			if (job->cancelled) {
+				ctrl->showToast(u"Остановлено: удалено %1 ваших сообщений (записано в журнал)"_q.arg(job->deleted));
+			} else if (job->deleted == 0) {
+				ctrl->showToast(u"Ваши сообщения по выбранному фильтру не найдены"_q);
+			} else {
+				ctrl->showToast(u"Готово: удалено %1 ваших сообщений в «%2»"_q.arg(job->deleted).arg(chatTitle));
+			}
+		}
+		if (const auto s = weakSession.get()) {
+			crl::on_main(s, [removeNext, requestNext, finishJob] {
+				*removeNext = nullptr;
+				*requestNext = nullptr;
+				*finishJob = nullptr;
+			});
+		}
+	};
+
+	*removeNext = [=](int index) {
+		const auto s = weakSession.get();
+		if (!s || job->cancelled || index >= int(collected->size())) {
+			(*finishJob)();
+			return;
+		}
+		const auto livePeer = s->data().peerLoaded(peerId);
+		if (!livePeer) {
+			(*finishJob)();
+			return;
+		}
+
+		QVector<MTPint> ids;
+		ids.reserve(std::min<int>(100, int(collected->size()) - index));
+		for (int i = 0; i < 100 && (index + i) < int(collected->size()); ++i) {
+			ids.push_back(MTP_int((*collected)[index + i].bare));
+		}
+
+		job->phaseText = u"Удалено %1 из %2..."_q.arg(job->deleted).arg(collected->size());
+		if (job->refreshPill) job->refreshPill();
+
+		const auto done = [=](const MTPmessages_AffectedMessages &result) {
+			const auto sess = weakSession.get();
+			if (!sess) return;
+			if (const auto p = sess->data().peerLoaded(peerId)) {
+				sess->api().applyAffectedMessages(p, result);
+				if (p->isChannel()) {
+					sess->data().processMessagesDeleted(peerId, ids);
+				} else {
+					sess->data().processNonChannelMessagesDeleted(ids);
+				}
+			}
+			job->deleted = index + ids.size();
+			job->phaseText = u"Удалено %1 из %2..."_q.arg(job->deleted).arg(collected->size());
+			if (job->refreshPill) job->refreshPill();
+			if (job->cancelled || job->deleted >= int(collected->size())) {
+				(*finishJob)();
+				return;
+			}
+			const auto delay = crl::time(380 + int(base::RandomValue<uint32>() % 260));
+			base::call_delayed(delay, sess, [=] {
+				(*removeNext)(job->deleted);
+			});
+		};
+
+		const auto fail = [=](const MTP::Error &error) {
+			const auto sess = weakSession.get();
+			if (!sess || job->cancelled) {
+				(*finishJob)();
+				return;
+			}
+			const auto type = error.type();
+			if (type.startsWith(u"FLOOD_WAIT_"_q) || type.startsWith(u"FLOOD_PREMIUM_WAIT_"_q)) {
+				const int underscore = type.lastIndexOf('_');
+				const int waitSec = std::clamp(underscore >= 0 ? type.mid(underscore + 1).toInt() : 2, 1, 3600);
+				job->phaseText = u"Пауза Telegram FloodWait %1 сек (удалено %2/%3)..."_q
+					.arg(waitSec).arg(job->deleted).arg(collected->size());
+				if (job->refreshPill) job->refreshPill();
+				base::call_delayed(crl::time(waitSec) * 1000, sess, [=] {
+					(*removeNext)(index);
+				});
+				return;
+			}
+			if (type == u"MESSAGE_DELETE_FORBIDDEN"_q
+				|| type == u"MSG_ID_INVALID"_q
+				|| type == u"MESSAGE_ID_INVALID"_q) {
+				base::call_delayed(crl::time(300), sess, [=] {
+					(*removeNext)(index + ids.size());
+				});
+				return;
+			}
+			(*finishJob)();
+		};
+
+		if (const auto channel = livePeer->asChannel()) {
+			s->api().request(MTPchannels_DeleteMessages(
+				channel->inputChannel(),
+				MTP_vector<MTPint>(ids)
+			)).done(done).fail(fail).handleFloodErrors().send();
+		} else {
+			using Flag = MTPmessages_DeleteMessages::Flag;
+			s->api().request(MTPmessages_DeleteMessages(
+				MTP_flags(Flag::f_revoke),
+				MTP_vector<MTPint>(ids)
+			)).done(done).fail(fail).handleFloodErrors().send();
+		}
+	};
+
+	auto beginDeletionPhase = [=] {
+		if (job->cancelled || collected->empty()) {
+			(*finishJob)();
+			return;
+		}
+		if (oldestFirst) {
+			std::sort(collected->begin(), collected->end());
+		} else {
+			std::sort(collected->begin(), collected->end(), std::greater<MsgId>());
+		}
+		(*removeNext)(0);
+	};
+
+	*requestNext = [=](MsgId from, bool useGetHistory) {
+		const auto s = weakSession.get();
+		if (!s || job->cancelled) {
+			(*finishJob)();
+			return;
+		}
+		const auto livePeer = s->data().peerLoaded(peerId);
+		if (!livePeer) {
+			(*finishJob)();
+			return;
+		}
+		const int mtpOffsetId = int(std::clamp(from.bare, int64(0), int64(0x3FFFFFFF)));
+
+		const auto onPage = [=](const Api::HistoryRequestResult &result) {
+			const auto sess = weakSession.get();
+			if (!sess || job->cancelled) {
+				(*finishJob)();
+				return;
+			}
+			const auto curPeer = sess->data().peerLoaded(peerId);
+			if (!curPeer) {
+				(*finishJob)();
+				return;
+			}
+			auto parsed = Api::ParseHistoryResult(
+				curPeer,
+				from,
+				Data::LoadDirection::Before,
+				result);
+			const int rawCount = [&] {
+				switch (result.type()) {
+				case mtpc_messages_messages:
+					return int(result.c_messages_messages().vmessages().v.size());
+				case mtpc_messages_messagesSlice:
+					return int(result.c_messages_messagesSlice().vmessages().v.size());
+				case mtpc_messages_channelMessages:
+					return int(result.c_messages_channelMessages().vmessages().v.size());
+				default:
+					return 0;
+				}
+			}();
+
+			MsgId minId;
+			bool reachedOlderThanCutoff = false;
+			for (const auto &id : parsed.messageIds) {
+				if (!minId || id < minId) {
+					minId = id;
+				}
+				++job->scanned;
+				if (const auto item = curPeer->owner().message(curPeer->id, id)) {
+					if (sinceDate > 0 && item->date() < sinceDate) {
+						reachedOlderThanCutoff = true;
+						continue;
+					}
+					const bool isMine = item->out()
+						|| (item->from() && item->from()->isSelf());
+					if (!isMine || item->isService()) {
+						continue;
+					}
+					if (topicRootId != 0 && item->topicRootId() != topicRootId && item->id != topicRootId) {
+						continue;
+					}
+					if (mediaOnly) {
+						const auto m = item->media();
+						const bool hasPhotoOrVideo = m && (
+							m->photo()
+							|| (m->document() && (m->document()->isVideoFile() || m->document()->isVideoMessage() || m->document()->isAnimation())));
+						if (!hasPhotoOrVideo) {
+							continue;
+						}
+					}
+					if (seenIds->insert(id.bare).second) {
+						collected->push_back(id);
+						job->collected = int(collected->size());
+						if (snippets->size() < 12) {
+							auto txt = item->originalText().text.simplified().left(70);
+							if (txt.isEmpty() && item->media()) {
+								txt = u"[Медиа]"_q;
+							}
+							if (!txt.isEmpty()) {
+								snippets->push_back(u"#%1: %2"_q.arg(id.bare).arg(txt));
+							}
+						}
+					}
+				}
+			}
+
+			job->phaseText = u"Сканирование: проверено %1, найдено моих %2..."_q
+				.arg(job->scanned)
+				.arg(job->collected);
+			if (job->refreshPill) job->refreshPill();
+
+			if (!reachedOlderThanCutoff && rawCount > 0 && minId > MsgId(1) && (!from || minId < from)) {
+				base::call_delayed(crl::time(220), sess, [=] {
+					(*requestNext)(minId, useGetHistory);
+				});
+			} else if (!useGetHistory && collected->empty() && !*usedSearchFallback) {
+				// Fallback to full getHistory walk if messages.search index was empty
+				*usedSearchFallback = true;
+				base::call_delayed(crl::time(220), sess, [=] {
+					(*requestNext)(MsgId(0), true);
+				});
+			} else {
+				beginDeletionPhase();
+			}
+		};
+
+		const auto onFail = [=](const MTP::Error &) {
+			if (!useGetHistory && !*usedSearchFallback) {
+				*usedSearchFallback = true;
+				(*requestNext)(MsgId(0), true);
+				return;
+			}
+			beginDeletionPhase();
+		};
+
+		if (useGetHistory) {
+			s->api().request(MTPmessages_GetHistory(
+				livePeer->input(),
+				MTP_int(mtpOffsetId),
+				MTP_int(0),
+				MTP_int(0),
+				MTP_int(100),
+				MTP_int(0),
+				MTP_int(0),
+				MTP_long(0)
+			)).done(onPage).fail(onFail).handleFloodErrors().send();
+		} else {
+			using Flag = MTPmessages_Search::Flag;
+			auto flags = Flag::f_from_id | (topicRootId != 0 ? Flag::f_top_msg_id : Flag(0));
+			const auto filter = mediaOnly
+				? MTP_inputMessagesFilterPhotoVideo()
+				: MTP_inputMessagesFilterEmpty();
+			s->api().request(MTPmessages_Search(
+				MTP_flags(flags),
+				livePeer->input(),
+				MTP_string(),
+				MTP_inputPeerSelf(),
+				MTPInputPeer(),
+				MTPVector<MTPReaction>(),
+				MTP_int(topicRootId.bare),
+				filter,
+				MTP_int(0),
+				MTP_int(0),
+				MTP_int(mtpOffsetId),
+				MTP_int(0),
+				MTP_int(100),
+				MTP_int(0),
+				MTP_int(0),
+				MTP_long(0)
+			)).done(onPage).fail(onFail).handleFloodErrors().send();
+		}
+	};
+
+	// For 1-on-1 DMs and basic chats, messages.getHistory walks 100% of history reliably without search-index gaps
+	const bool walkViaGetHistory = peer->isUser() || peer->isChat();
+	(*requestNext)(MsgId(0), walkViaGetHistory);
+}
+
+} // namespace
+
+void ShowMassDeleteLogBox(not_null<Window::SessionController*> controller) {
+	const auto weakCtrl = base::make_weak(controller);
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(u"Журнал удалённых мной сообщений"_q));
+		box->setWidth(st::boxWideWidth);
+		const QPointer<Ui::GenericBox> weakBox = box.get();
+		const auto container = box->verticalLayout();
+
+		const auto root = ReadJsonObject(MassDeleteLogPath());
+		const auto arr = root.value(u"entries"_q).toArray();
+
+		if (arr.isEmpty()) {
+			box->addRow(object_ptr<Ui::FlatLabel>(
+				container,
+				rpl::single(u"Журнал пока пуст. Здесь сохраняется история всех пакетных удалений ваших сообщений с датой, чатом, режимом и примерами."_q),
+				st::boxLabel));
+		} else {
+			box->addRow(object_ptr<Ui::FlatLabel>(
+				container,
+				rpl::single(u"Записей в журнале: %1"_q.arg(arr.size())),
+				st::boxDividerLabel));
+
+			container->add(object_ptr<Ui::SettingsButton>(
+				container,
+				rpl::single(u"Очистить журнал удалений"_q),
+				st::infoBlockButton))->setClickedCallback([=] {
+				QFile::remove(MassDeleteLogPath());
+				if (weakBox) weakBox->closeBox();
+				if (const auto c = weakCtrl.get()) {
+					c->showToast(u"Журнал удалённых сообщений очищен"_q);
+				}
+			});
+
+			for (int i = 0; i < arr.size() && i < 60; ++i) {
+				const auto e = arr[i].toObject();
+				const auto ts = e.value(u"ts"_q).toString();
+				const auto chat = e.value(u"chat"_q).toString();
+				const auto scope = e.value(u"scope"_q).toString();
+				const int count = e.value(u"deleted"_q).toInt(0);
+				const bool stopped = e.value(u"stopped"_q).toBool(false);
+				QStringList samples;
+				for (const auto &sv : e.value(u"samples"_q).toArray()) {
+					samples << sv.toString();
+				}
+				Ui::AddSkip(container);
+				Ui::AddDivider(container);
+				Ui::AddSkip(container);
+				QString text = u"[%1] %2 — удалено: %3 (%4)%5"_q
+					.arg(ts, chat)
+					.arg(count)
+					.arg(scope)
+					.arg(stopped ? u" [Остановлено]"_q : QString());
+				if (!samples.isEmpty()) {
+					text += u"\nПримеры: "_q + samples.mid(0, 4).join(u" | "_q);
+				}
+				box->addRow(object_ptr<Ui::FlatLabel>(
+					container,
+					rpl::single(text),
+					st::boxLabel));
+			}
+		}
+
+		box->addButton(rpl::single(u"Закрыть"_q), [=] {
+			if (weakBox) weakBox->closeBox();
+		});
+	}));
+}
+
+void ShowMassDeleteOwnMessagesBox(
+		not_null<Window::SessionController*> controller,
+		not_null<PeerData*> peer,
+		MsgId topicRootId) {
+	if (controller->showFrozenError()) {
+		return;
+	}
+	const auto weakCtrl = base::make_weak(controller);
+	const auto weakSession = base::make_weak(&peer->session());
+	const auto peerId = peer->id;
+	const QString chatName = peer->name();
+
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(u"Удалить мои сообщения в чате"_q));
+		box->setWidth(st::boxWideWidth);
+		const QPointer<Ui::GenericBox> weakBox = box.get();
+		const auto container = box->verticalLayout();
+
+		box->addRow(object_ptr<Ui::FlatLabel>(
+			container,
+			rpl::single(u"Чат: «%1»\nУдаляются ТОЛЬКО ваши сообщения у всех участников (не весь аккаунт Telegram). Во время удаления сверху висит плашка с мгновенной кнопкой «Остановить»."_q.arg(chatName)),
+			st::boxLabel));
+
+		Ui::AddSkip(container);
+		Ui::AddSubsectionTitle(container, rpl::single(u"Диапазон удаления"_q));
+
+		const auto scopeGroup = std::make_shared<Ui::RadiobuttonGroup>(0);
+		const std::pair<int, QString> scopes[] = {
+			{ 0, u"Все мои сообщения за всё время (без ограничения 7 дней)"_q },
+			{ 1, u"За точный период (посекундно: мес. / дни / часы / мин. / сек.)"_q },
+			{ 2, u"За последние 24 часа"_q },
+			{ 3, u"За последние 7 дней"_q },
+			{ 4, u"Только мои медиа (фото и видео за всё время)"_q },
+		};
+		for (const auto &[val, label] : scopes) {
+			box->addRow(object_ptr<Ui::Radiobutton>(
+				container,
+				scopeGroup,
+				val,
+				label,
+				st::autolockButton));
+		}
+
+		const auto exactPeriodField = box->addRow(object_ptr<Ui::InputField>(
+			container,
+			st::defaultInputField,
+			rpl::single(u"Точный период (пример: 5 месяцев 4 дня 100 секунд)"_q),
+			u"4 дня 5 месяцев 100 секунд"_q));
+		const QPointer<Ui::InputField> weakExactField = exactPeriodField;
+
+		Ui::AddSkip(container);
+		Ui::AddSubsectionTitle(container, rpl::single(u"Порядок обхода сообщений"_q));
+		const auto dirGroup = std::make_shared<Ui::RadiobuttonGroup>(0);
+		box->addRow(object_ptr<Ui::Radiobutton>(
+			container,
+			dirGroup,
+			0,
+			u"Сначала новые (снизу вверх)"_q,
+			st::autolockButton));
+		box->addRow(object_ptr<Ui::Radiobutton>(
+			container,
+			dirGroup,
+			1,
+			u"Сначала старые (сверху вниз)"_q,
+			st::autolockButton));
+
+		std::shared_ptr<Ui::RadiobuttonGroup> topicGroup;
+		if (topicRootId != 0 && peer->isForum()) {
+			Ui::AddSkip(container);
+			Ui::AddSubsectionTitle(container, rpl::single(u"Область в форуме"_q));
+			topicGroup = std::make_shared<Ui::RadiobuttonGroup>(0);
+			box->addRow(object_ptr<Ui::Radiobutton>(
+				container,
+				topicGroup,
+				0,
+				u"Только текущий топик"_q,
+				st::autolockButton));
+			box->addRow(object_ptr<Ui::Radiobutton>(
+				container,
+				topicGroup,
+				1,
+				u"Вся группа целиком"_q,
+				st::autolockButton));
+		}
+
+		Ui::AddSkip(container);
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Открыть журнал удалённых мной сообщений..."_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (const auto c = weakCtrl.get()) {
+				ShowMassDeleteLogBox(c);
+			}
+		});
+
+		box->addButton(
+			rpl::single(u"Начать удаление"_q),
+			[=] {
+				const auto c = weakCtrl.get();
+				const auto s = weakSession.get();
+				if (!c || !s) return;
+				const auto livePeer = s->data().peerLoaded(peerId);
+				if (!livePeer) return;
+
+				const int sc = scopeGroup->current();
+				TimeId sinceDate = 0;
+				bool mediaOnly = false;
+				QString scopeLabel = u"Все мои сообщения"_q;
+
+				if (sc == 1) {
+					const auto rawStr = weakExactField ? weakExactField->getLastText() : QString();
+					const auto parsedSec = ParseCompoundExactSeconds(rawStr);
+					if (!parsedSec || *parsedSec <= 0) {
+						c->showToast(u"Укажите период, например: 5 месяцев 4 дня 100 секунд"_q);
+						return;
+					}
+					const int64 nowTs = base::unixtime::now();
+					sinceDate = TimeId(std::max<int64>(1, nowTs - *parsedSec));
+					scopeLabel = u"За %1"_q.arg(FormatExactSecondsHuman(*parsedSec));
+				} else if (sc == 2) {
+					sinceDate = base::unixtime::now() - 86400;
+					scopeLabel = u"За 24 часа"_q;
+				} else if (sc == 3) {
+					sinceDate = base::unixtime::now() - 7 * 86400;
+					scopeLabel = u"За 7 дней"_q;
+				} else if (sc == 4) {
+					mediaOnly = true;
+					scopeLabel = u"Только мои фото и видео"_q;
+				}
+
+				const bool oldestFirst = (dirGroup->current() == 1);
+				const MsgId effectiveTopic = (topicGroup && topicGroup->current() == 0)
+					? topicRootId
+					: MsgId(0);
+
+				if (weakBox) weakBox->closeBox();
+				StartMassDeleteJob(
+					c,
+					livePeer,
+					sinceDate,
+					mediaOnly,
+					oldestFirst,
+					effectiveTopic,
+					scopeLabel);
+			},
+			st::attentionBoxButton);
+
+		box->addLeftButton(tr::lng_cancel(), [=] {
+			if (weakBox) weakBox->closeBox();
+		});
+	}));
+}
+
+// ============================================================================
+// 5-Second Floating Undo Bar for Single / Selected Message Deletions
+// ============================================================================
+
+bool UndoDeleteBarEnabled() {
+	EnsureDesignStateLoaded();
+	return DesignState().undoDeleteEnabled;
+}
+
+void SetUndoDeleteBarEnabled(bool enabled) {
+	EnsureDesignStateLoaded();
+	DesignState().undoDeleteEnabled = enabled;
+	SaveDesignState();
+}
+
+bool ScheduleDeleteWithUndoBar(
+		not_null<Main::Session*> session,
+		const MessageIdsList &ids,
+		bool revoke) {
+	if (!UndoDeleteBarEnabled() || ids.empty()) {
+		return false;
+	}
+	Window::SessionController *controller = session->tryResolveWindow();
+	if (!controller) {
+		return false;
+	}
+	QWidget *host = controller->window().widget().get();
+	if (!host) {
+		return false;
+	}
+
+	struct UndoState {
+		bool cancelled = false;
+		bool executed = false;
+		int remainingSec = 5;
+		QPointer<Ui::RpWidget> bar;
+		QPointer<QTimer> timer;
+	};
+	auto state = std::make_shared<UndoState>();
+	const auto weakSession = base::make_weak(session);
+	const auto weakCtrl = base::make_weak(controller);
+
+	auto *bar = new Ui::RpWidget(host);
+	state->bar = bar;
+	const int barW = style::ConvertScale(390);
+	const int barH = style::ConvertScale(46);
+
+	auto reposition = [=] {
+		if (!state->bar || !state->bar->parentWidget()) return;
+		const int pw = state->bar->parentWidget()->width();
+		const int ph = state->bar->parentWidget()->height();
+		const int w = std::min(barW, std::max(260, pw - 24));
+		state->bar->setGeometry((pw - w) / 2, std::max(24, ph - barH - style::ConvertScale(68)), w, barH);
+		state->bar->raise();
+	};
+
+	auto closeBar = [=] {
+		if (state->timer) {
+			state->timer->stop();
+			state->timer->deleteLater();
+			state->timer = nullptr;
+		}
+		if (state->bar) {
+			state->bar->hide();
+			state->bar->deleteLater();
+			state->bar = nullptr;
+		}
+	};
+
+	auto commitDeleteNow = [=] {
+		if (state->cancelled || state->executed) {
+			return;
+		}
+		state->executed = true;
+		closeBar();
+		if (const auto s = weakSession.get()) {
+			s->data().histories().deleteMessages(ids, revoke);
+			s->data().sendHistoryChangeNotifications();
+		}
+	};
+
+	auto *undoBtn = Ui::CreateChild<Ui::RoundButton>(
+		bar,
+		rpl::single(u"Отменить"_q),
+		st::defaultLightButton);
+	undoBtn->setFullRadius(true);
+	undoBtn->show();
+	undoBtn->setClickedCallback([=] {
+		state->cancelled = true;
+		closeBar();
+		if (const auto c = weakCtrl.get()) {
+			c->showToast(u"Удаление отменено"_q);
+		}
+	});
+
+	bar->sizeValue() | rpl::on_next([=](QSize sz) {
+		undoBtn->moveToRight(
+			style::ConvertScale(10),
+			(sz.height() - undoBtn->height()) / 2,
+			sz.width());
+	}, bar->lifetime());
+
+	const int count = int(ids.size());
+	bar->paintRequest() | rpl::on_next([=] {
+		if (!state->bar) return;
+		QPainter p(state->bar.data());
+		p.setRenderHint(QPainter::Antialiasing, true);
+		const QRect r = state->bar->rect();
+		QPainterPath path;
+		path.addRoundedRect(r.adjusted(1, 1, -1, -1), 14, 14);
+		p.fillPath(path, st::boxBg->c);
+		p.setPen(QPen(st::windowSubTextFg->c, 1.0));
+		p.drawPath(path);
+
+		const int textMaxW = std::max(60, r.width() - undoBtn->width() - style::ConvertScale(28));
+		p.setFont(st::semiboldFont);
+		p.setPen(st::windowFg->c);
+		const QString msg = (count == 1)
+			? u"Удаление сообщения через %1 сек..."_q.arg(state->remainingSec)
+			: u"Удаление %1 сообщ. через %2 сек..."_q.arg(count).arg(state->remainingSec);
+		p.drawText(
+			QRect(style::ConvertScale(14), 0, textMaxW, r.height()),
+			Qt::AlignLeft | Qt::AlignVCenter,
+			p.fontMetrics().elidedText(msg, Qt::ElideRight, textMaxW));
+	}, bar->lifetime());
+
+	auto *timer = new QTimer(bar);
+	state->timer = timer;
+	timer->setInterval(1000);
+	QObject::connect(timer, &QTimer::timeout, bar, [=] {
+		--state->remainingSec;
+		if (state->remainingSec <= 0) {
+			commitDeleteNow();
+		} else if (state->bar) {
+			reposition();
+			state->bar->update();
+		}
+	});
+	timer->start();
+
+	bar->show();
+	reposition();
+	return true;
 }
 
 } // namespace MediaTok

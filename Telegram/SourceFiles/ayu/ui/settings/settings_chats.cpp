@@ -8,6 +8,7 @@
 
 #include "lang_auto.h"
 #include "ayu/ayu_settings.h"
+#include "ayu/features/mediatok/mediatok_features.h"
 #include "ayu/ui/boxes/edit_mark_box.h"
 #include "ayu/ui/components/message_preview.h"
 #include "ayu/ui/settings/ayu_builder.h"
@@ -164,7 +165,7 @@ void BuildMarks(
 				auto box = Box<EditMarkBox>(
 					tr::ayu_DeletedMarkText(),
 					settings->deletedMark(),
-					QString("🧹"),
+					u"[Удалено]"_q,
 					[=](const QString &value) {
 						AyuSettings::getInstance().setDeletedMark(value);
 					});
@@ -372,6 +373,24 @@ void BuildContextMenuElements(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 
 void BuildMessageFieldElements(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	builder.addSubsectionTitle(tr::ayu_MessageFieldElementsHeader());
+
+	ayu.addToggle({
+		.id = u"mediatok/undoDeleteBar"_q,
+		.title = rpl::single(u"Кнопка отмены удаления сообщений 5 сек"_q),
+		.getter = [] { return MediaTok::UndoDeleteBarEnabled(); },
+		.setter = [](bool v) { MediaTok::SetUndoDeleteBarEnabled(v); },
+		.icon = { &st::menuIconRestore },
+		.keywords = { u"отмена"_q, u"удаление"_q, u"undo"_q },
+	});
+
+	ayu.addToggle({
+		.id = u"mediatok/composerCharCounter"_q,
+		.title = rpl::single(u"Счётчик символов в поле ввода сообщения"_q),
+		.getter = [] { return MediaTok::ComposerCharCounterEnabled(); },
+		.setter = [](bool v) { MediaTok::SetComposerCharCounterEnabled(v); },
+		.icon = { &st::menuIconEdit },
+		.keywords = { u"счетчик"_q, u"символы"_q, u"counter"_q },
+	});
 
 	ayu.addSettingToggle({
 		.id = u"ayu/showAttachButtonInMessageField"_q,

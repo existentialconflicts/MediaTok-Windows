@@ -580,22 +580,11 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 	const auto slidingTop = std::max(selectedButtonsTop, searchFieldTop);
 
 	const QRect barRect(0, 0, width(), st::topBarHeight);
-	if (MediaTok::IsLiquidGlassBarEnabled()) {
-		const QColor bg = st::topBarBg->c;
-		const bool isDark = (bg.red() * 299 + bg.green() * 587 + bg.blue() * 114) < 128000;
-		p.fillRect(barRect, bg);
-		QLinearGradient frostGrad(0, 0, 0, st::topBarHeight);
-		if (isDark) {
-			frostGrad.setColorAt(0.0, QColor(255, 255, 255, 20));
-			frostGrad.setColorAt(0.55, QColor(255, 255, 255, 8));
-			frostGrad.setColorAt(1.0, QColor(0, 0, 0, 18));
-		} else {
-			frostGrad.setColorAt(0.0, QColor(255, 255, 255, 96));
-			frostGrad.setColorAt(0.6, QColor(255, 255, 255, 42));
-			frostGrad.setColorAt(1.0, QColor(0, 0, 0, 10));
+	if (MediaTok::LiquidGlassStyleMode() > 0 || MediaTok::IsLiquidGlassBarEnabled()) {
+		if (MediaTok::LiquidGlassStyleMode() == 0) {
+			MediaTok::SetLiquidGlassStyleMode(1);
 		}
-		p.fillRect(barRect, frostGrad);
-		p.fillRect(0, st::topBarHeight - 1, width(), 1, isDark ? QColor(255, 255, 255, 34) : QColor(0, 0, 0, 22));
+		MediaTok::PaintLiquidGlassSurface(p, barRect, st::topBarBg->c, true);
 	} else {
 		p.fillRect(barRect, st::topBarBg);
 	}

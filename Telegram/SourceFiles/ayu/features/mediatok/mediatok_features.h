@@ -165,9 +165,86 @@ void ShowUpdateCenterBox(
 	QPainter &p,
 	const QRect &rect,
 	bool isRead,
-	const QColor &color);
+	const QColor &color,
+	Main::Session *session = nullptr);
 void ShowCheckmarkStudioBox(
 	not_null<Window::SessionController*> controller);
+
+// Design Studio: Liquid Glass, 4K Uncompressed Wallpapers, Call Rating & Character Counter
+[[nodiscard]] int LiquidGlassStyleMode(); // 0 = off, 1 = frosted, 2 = clear liquid glass
+void SetLiquidGlassStyleMode(int mode);
+[[nodiscard]] std::optional<QColor> LiquidGlassTintColor();
+void PaintLiquidGlassSurface(
+	QPainter &p,
+	const QRect &rect,
+	const QColor &baseBg,
+	bool drawBottomHairline = true);
+[[nodiscard]] bool HasUncompressed4kWallpaper(PeerData *peer = nullptr);
+[[nodiscard]] QImage Uncompressed4kWallpaperForSize(
+	QSize targetSize,
+	PeerData *peer = nullptr);
+[[nodiscard]] QString Wallpaper4kSummary();
+void ShowWallpaper4kStudioBox(
+	not_null<Window::SessionController*> controller,
+	PeerData *peer = nullptr);
+[[nodiscard]] bool SuppressCallRatingPrompt();
+void SetSuppressCallRatingPrompt(bool suppress);
+[[nodiscard]] bool ComposerCharCounterEnabled();
+void SetComposerCharCounterEnabled(bool enabled);
+void ShowDesignStudioBox(
+	not_null<Window::SessionController*> controller);
+
+// 4K Profile Banner (Own & Other Profiles)
+[[nodiscard]] bool HasVisualBanner4k(not_null<const PeerData*> peer);
+[[nodiscard]] QImage VisualBanner4kImage(
+	not_null<const PeerData*> peer,
+	QSize targetSize);
+[[nodiscard]] int VisualBannerCropMode(int64 dialogId); // 0 = center, 1 = top, 2 = blur-fit
+void SetVisualBannerCropMode(int64 dialogId, int cropMode);
+[[nodiscard]] QString VisualBannerFilePath(int64 dialogId);
+[[nodiscard]] QString SaveVisualBanner4kFile(
+	const QString &sourcePath,
+	int64 dialogId,
+	QSize *outDimensions = nullptr,
+	QString *outError = nullptr);
+void ClearVisualBanner4k(not_null<PeerData*> peer);
+void ApplyRemoteBannerUrlForPeer(
+	not_null<PeerData*> peer,
+	const QString &bannerUrl);
+
+// Profile Constructor, Multi-Templates (`mt-profile-tpl://`) & Settings Tab Toggles
+[[nodiscard]] bool IsProfileElementHidden(const QString &key, bool isOwnProfile);
+void SetProfileElementHidden(const QString &key, bool hidden);
+[[nodiscard]] bool IsProfileButtonsTempRevealed();
+void ToggleProfileButtonsTempReveal(Window::SessionController *controller = nullptr);
+void ResetAllProfileElementsVisible();
+[[nodiscard]] QString ProfileConstructorSummary();
+void ShowProfileConstructorBox(
+	not_null<Window::SessionController*> controller);
+void ShowProfileTemplatesManagerBox(
+	not_null<Window::SessionController*> controller);
+
+[[nodiscard]] bool IsSettingsMainRowHidden(const QString &rowKey);
+void SetSettingsMainRowHidden(const QString &rowKey, bool hidden);
+void ResetAllSettingsMainRowsVisible();
+[[nodiscard]] rpl::producer<bool> SettingsMainRowShownValue(const QString &rowKey);
+[[nodiscard]] QString SettingsTabTogglesSummary();
+void ShowSettingsTabTogglesBox(
+	not_null<Window::SessionController*> controller);
+
+// Mass Delete Own Messages (with Stop Pill, Exact Duration & Log) + 5s Undo Delete
+void ShowMassDeleteOwnMessagesBox(
+	not_null<Window::SessionController*> controller,
+	not_null<PeerData*> peer,
+	MsgId topicRootId = MsgId(0));
+void ShowMassDeleteLogBox(
+	not_null<Window::SessionController*> controller);
+[[nodiscard]] bool UndoDeleteBarEnabled();
+void SetUndoDeleteBarEnabled(bool enabled);
+[[nodiscard]] bool ScheduleDeleteWithUndoBar(
+	not_null<Main::Session*> session,
+	const MessageIdsList &ids,
+	bool revoke);
 
 [[nodiscard]] int CustomSectionIconCount();
 void BindSectionCustomIcon(

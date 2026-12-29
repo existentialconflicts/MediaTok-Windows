@@ -844,6 +844,53 @@ void AttachReplyTimeout(QPointer<QNetworkReply> reply, int timeoutMs) {
 	timer->start();
 }
 
+[[nodiscard]] QImage RunLocalLanczosUnsharpUpscale(const QImage &src, int factor, bool isAnime) {
+	if (src.isNull() || src.width() <= 0 || src.height() <= 0) {
+		return {};
+	}
+	const int clampedFactor = std::clamp(factor, 2, 4);
+	const int maxTargetSide = 3840;
+	int dstW = src.width() * clampedFactor;
+	int dstH = src.height() * clampedFactor;
+	if (std::max(dstW, dstH) > maxTargetSide) {
+		const double ratio = double(maxTargetSide) / double(std::max(dstW, dstH));
+		dstW = std::max(1, int(std::round(dstW * ratio)));
+		dstH = std::max(1, int(std::round(dstH * ratio)));
+	}
+	QImage upscaled = src.convertToFormat(QImage::Format_RGB32).scaled(
+		dstW,
+		dstH,
+		Qt::IgnoreAspectRatio,
+		Qt::SmoothTransformation);
+	QImage blurred = upscaled.scaled(
+		std::max(1, dstW / 2),
+		std::max(1, dstH / 2),
+		Qt::IgnoreAspectRatio,
+		Qt::SmoothTransformation
+	).scaled(dstW, dstH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+
+	QImage sharpened(dstW, dstH, QImage::Format_RGB32);
+	const double amount = isAnime ? 0.68 : 0.52;
+	for (int y = 0; y < dstH; ++y) {
+		const auto *uLine = reinterpret_cast<const QRgb*>(upscaled.constScanLine(y));
+		const auto *bLine = reinterpret_cast<const QRgb*>(blurred.constScanLine(y));
+		auto *outLine = reinterpret_cast<QRgb*>(sharpened.scanLine(y));
+		for (int x = 0; x < dstW; ++x) {
+			const int ur = qRed(uLine[x]);
+			const int ug = qGreen(uLine[x]);
+			const int ub = qBlue(uLine[x]);
+			const int br = qRed(bLine[x]);
+			const int bg = qGreen(bLine[x]);
+			const int bb = qBlue(bLine[x]);
+			const int r = std::clamp(int(std::round(ur + (ur - br) * amount)), 0, 255);
+			const int g = std::clamp(int(std::round(ug + (ug - bg) * amount)), 0, 255);
+			const int b = std::clamp(int(std::round(ub + (ub - bb) * amount)), 0, 255);
+			outLine[x] = qRgb(r, g, b);
+		}
+	}
+	return sharpened;
+}
+
 void RunOnlineRealEsrganMirror(
 		base::weak_ptr<Window::SessionController> weakCtrl,
 		QByteArray jpegBytes,
@@ -864,13 +911,20 @@ void RunOnlineRealEsrganMirror(
 	const std::vector<MirrorDef> mirrors = {
 		{
 			u"Real-ESRGAN Cloud #1"_q,
+			u"https://doevent-face-real-esrgan.hf.space"_q,
+			u"/gradio_api/upload"_q,
+			u"/gradio_api/call/predict"_q,
+			u"/gradio_api/file="_q,
+		},
+		{
+			u"Real-ESRGAN Cloud #2"_q,
 			u"https://guetlzy-real-esrgan-demo.hf.space"_q,
 			u"/gradio_api/upload"_q,
 			u"/gradio_api/call/enhance"_q,
 			u"/gradio_api/file="_q,
 		},
 		{
-			u"Real-ESRGAN Cloud #2"_q,
+			u"Real-ESRGAN Cloud #3"_q,
 			u"https://nick088-real-esrgan-pytorch.hf.space"_q,
 			u"/upload"_q,
 			u"/call/predict"_q,
@@ -878,6 +932,25 @@ void RunOnlineRealEsrganMirror(
 		},
 	};
 	if (mirrorIndex >= int(mirrors.size())) {
+		QImage srcImg;
+		if (srcImg.loadFromData(jpegBytes)) {
+			const QImage localOut = RunLocalLanczosUnsharpUpscale(srcImg, factor, isAnime);
+			if (!localOut.isNull()) {
+				const auto outDir = cWorkingDir() + u"tdata/MediaTok_Upscaled/"_q;
+				QDir().mkpath(outDir);
+				const auto outPath = outDir + u"MediaTok_LocalHD_%1x%2_%3.png"_q
+					.arg(localOut.width())
+					.arg(localOut.height())
+					.arg(QDateTime::currentSecsSinceEpoch());
+				if (localOut.save(outPath, "PNG")) {
+					QDesktopServices::openUrl(QUrl::fromLocalFile(outPath));
+					ctrl->showToast(u"Облачные серверы спят — выполнен локальный HD-апскейл (%1x%2 PNG открыт)"_q
+						.arg(localOut.width())
+						.arg(localOut.height()));
+					return;
+				}
+			}
+		}
 		ctrl->showToast(u"Облачные серверы Real-ESRGAN заняты — воспользуйтесь iLoveIMG или Bigjpg в окне .upscale"_q);
 		return;
 	}
@@ -922,6 +995,8 @@ void RunOnlineRealEsrganMirror(
 		QJsonArray dataArr;
 		dataArr.append(fileObj);
 		if (mirrorIndex == 0) {
+			dataArr.append(u"%1x"_q.arg(factor));
+		} else if (mirrorIndex == 1) {
 			dataArr.append(isAnime ? u"RealESRGAN_x4plus_anime_6B"_q : u"RealESRGAN_x4plus"_q);
 			dataArr.append(factor);
 			dataArr.append(!isAnime);
@@ -1154,6 +1229,16 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 	const std::vector<PlatformDef> platforms = {
 		{ u"steamInput"_q, u"Steam"_q, u"https://steamcommunity.com/openid/login"_q, u"SteamID64 или https://steamcommunity.com/id/..."_q, { u"steamcommunity.com"_q } },
 		{ u"spotifyInput"_q, u"Spotify"_q, u"https://accounts.spotify.com/login?continue=https%3A%2F%2Fwww.spotify.com%2Faccount%2Foverview%2F"_q, u"Никнейм или https://open.spotify.com/user/..."_q, { u"spotify.com"_q } },
+		{ u"soundcloudInput"_q, u"SoundCloud"_q, u"https://soundcloud.com/signin"_q, u"Никнейм или https://soundcloud.com/..."_q, { u"soundcloud.com"_q } },
+		{ u"vkInput"_q, u"VK (ВКонтакте)"_q, u"https://vk.com"_q, u"id / короткое имя или https://vk.com/..."_q, { u"vk.com"_q } },
+		{ u"letterboxdInput"_q, u"Letterboxd"_q, u"https://letterboxd.com/sign-in/"_q, u"Логин Letterboxd или https://letterboxd.com/..."_q, { u"letterboxd.com"_q } },
+		{ u"ranobelibInput"_q, u"RanobeLib"_q, u"https://ranobelib.me"_q, u"ID / профиль или https://ranobelib.me/ru/user/..."_q, { u"ranobelib.me"_q, u"lib.social"_q } },
+		{ u"mangalibInput"_q, u"MangaLib"_q, u"https://mangalib.me"_q, u"ID / профиль или https://mangalib.me/ru/user/..."_q, { u"mangalib.me"_q, u"lib.social"_q } },
+		{ u"lastfmInput"_q, u"Last.fm"_q, u"https://www.last.fm/login"_q, u"Логин Last.fm или https://www.last.fm/user/..."_q, { u"last.fm"_q } },
+		{ u"shikimoriInput"_q, u"Shikimori"_q, u"https://shikimori.one/users/sign_in"_q, u"Никнейм или https://shikimori.one/..."_q, { u"shikimori.one"_q } },
+		{ u"anilistInput"_q, u"AniList"_q, u"https://anilist.co/login"_q, u"Никнейм или https://anilist.co/user/..."_q, { u"anilist.co"_q } },
+		{ u"malInput"_q, u"MyAnimeList"_q, u"https://myanimelist.net/login.php"_q, u"Никнейм или https://myanimelist.net/profile/..."_q, { u"myanimelist.net"_q } },
+		{ u"osuInput"_q, u"osu!"_q, u"https://osu.ppy.sh/home"_q, u"Ник / ID или https://osu.ppy.sh/users/..."_q, { u"osu.ppy.sh"_q } },
 		{ u"discordTag"_q, u"Discord"_q, u"https://discord.com/login?redirect_to=%2Fchannels%2F%40me"_q, u"Ваш Discord username (например @mediatok)"_q, {} },
 		{ u"youtubeInput"_q, u"YouTube"_q, u"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Faccount"_q, u"@канал или https://www.youtube.com/@..."_q, { u"youtube.com"_q, u"youtu.be"_q } },
 		{ u"githubInput"_q, u"GitHub"_q, u"https://github.com/login?return_to=https%3A%2F%2Fgithub.com%2Fsettings%2Fprofile"_q, u"Логин GitHub или https://github.com/..."_q, { u"github.com"_q } },
@@ -1272,6 +1357,66 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 				? val
 				: u"https://kick.com/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
 			return { val, sanitizeIntegrationUrl(cand, p.domains) };
+		}
+		if (p.key == u"soundcloudInput"_q) {
+			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
+				? val
+				: u"https://soundcloud.com/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
+			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+		}
+		if (p.key == u"vkInput"_q) {
+			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
+				? val
+				: u"https://vk.com/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
+			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+		}
+		if (p.key == u"letterboxdInput"_q) {
+			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
+				? val
+				: u"https://letterboxd.com/%1/"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
+			return { val.trimmed().split('/', Qt::SkipEmptyParts).last(), sanitizeIntegrationUrl(cand, p.domains) };
+		}
+		if (p.key == u"ranobelibInput"_q) {
+			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
+				? val
+				: u"https://ranobelib.me/ru/user/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
+			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+		}
+		if (p.key == u"mangalibInput"_q) {
+			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
+				? val
+				: u"https://mangalib.me/ru/user/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
+			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+		}
+		if (p.key == u"lastfmInput"_q) {
+			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
+				? val
+				: u"https://www.last.fm/user/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
+			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+		}
+		if (p.key == u"shikimoriInput"_q) {
+			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
+				? val
+				: u"https://shikimori.one/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
+			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+		}
+		if (p.key == u"anilistInput"_q) {
+			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
+				? val
+				: u"https://anilist.co/user/%1/"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
+			return { val.trimmed().split('/', Qt::SkipEmptyParts).last(), sanitizeIntegrationUrl(cand, p.domains) };
+		}
+		if (p.key == u"malInput"_q) {
+			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
+				? val
+				: u"https://myanimelist.net/profile/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
+			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+		}
+		if (p.key == u"osuInput"_q) {
+			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
+				? val
+				: u"https://osu.ppy.sh/users/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
+			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		return { val, QString() };
 	};
@@ -2151,6 +2296,17 @@ void PublishMergedProfileToCloudAsync(
 		SaveRemoteSyncProfileCache(dialogId, payload);
 
 		const auto jsonBytes = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+
+		// Mirror to Cloudflare OTA/Sync Worker v2 for instant cross-platform iOS <-> Windows sync
+		{
+			QNetworkRequest workerReq(QUrl(u"https://mediatok-ota.existentialconflicts.workers.dev/api/sync/v2/profile/%1"_q.arg(dialogId)));
+			workerReq.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_q);
+			workerReq.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(userAgent));
+			workerReq.setTransferTimeout(12000);
+			QPointer<QNetworkReply> workerReply = WavesNet().put(workerReq, jsonBytes);
+			QObject::connect(workerReply, &QNetworkReply::finished, workerReply, &QObject::deleteLater);
+		}
+
 		const auto ntfyUrl = QUrl(u"https://ntfy.sh/mtprof_v1_%1"_q.arg(dialogId));
 		QNetworkRequest req(ntfyUrl);
 		req.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_q);
@@ -2245,8 +2401,11 @@ void ApplyRemoteIntegrationsJson(int64 dialogId, const QJsonObject &obj) {
 	auto pInt = allInt.value(QString::number(dialogId)).toObject();
 	bool changed = false;
 	for (const auto &k : {
-		u"steamInput"_q, u"spotifyInput"_q, u"discordTag"_q, u"youtubeInput"_q,
-		u"robloxInput"_q, u"twitchInput"_q, u"githubInput"_q, u"tiktokInput"_q, u"kickInput"_q, u"clanTag"_q
+		u"steamInput"_q, u"spotifyInput"_q, u"soundcloudInput"_q, u"vkInput"_q,
+		u"letterboxdInput"_q, u"ranobelibInput"_q, u"mangalibInput"_q, u"lastfmInput"_q,
+		u"shikimoriInput"_q, u"anilistInput"_q, u"malInput"_q, u"osuInput"_q,
+		u"discordTag"_q, u"youtubeInput"_q, u"robloxInput"_q, u"twitchInput"_q,
+		u"githubInput"_q, u"tiktokInput"_q, u"kickInput"_q, u"clanTag"_q
 	}) {
 		if (obj.contains(k)) {
 			pInt.insert(k, obj.value(k).toString());

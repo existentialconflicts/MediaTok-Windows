@@ -337,7 +337,34 @@ void BuildCleanupSection(SectionBuilder &builder) {
 	const auto autoDelRefresh = std::make_shared<rpl::event_stream<>>();
 	const auto notesRefresh = std::make_shared<rpl::event_stream<>>();
 
-	builder.addSubsectionTitle(rpl::single(u"Очистка и авто-удаление в ЛС"_q));
+	builder.addSubsectionTitle(rpl::single(u"Очистка, журнал удалений и авто-удаление"_q));
+
+	builder.addButton({
+		.id = u"mediatok/massDeleteCurrentChat"_q,
+		.title = rpl::single(u"Удалить мои сообщения в активном чате"_q),
+		.icon = { &st::menuIconDelete },
+		.onClick = [=] {
+			if (!controller) return;
+			if (const auto activePeer = controller->activeChatCurrent().peer()) {
+				MediaTok::ShowMassDeleteOwnMessagesBox(controller, activePeer);
+			} else {
+				controller->showToast(u"Сначала откройте чат, в котором нужно удалить ваши сообщения"_q);
+			}
+		},
+		.keywords = { u"удалить"_q, u"мои сообщения"_q, u"остановить"_q, u"посекундно"_q },
+	});
+
+	builder.addButton({
+		.id = u"mediatok/massDeleteLog"_q,
+		.title = rpl::single(u"Журнал удалённых мной сообщений"_q),
+		.icon = { &st::menuIconArchive },
+		.onClick = [=] {
+			if (controller) {
+				MediaTok::ShowMassDeleteLogBox(controller);
+			}
+		},
+		.keywords = { u"журнал"_q, u"лог"_q, u"удалённые"_q },
+	});
 
 	builder.addButton({
 		.id = u"mediatok/deleteAllMyMessages"_q,
@@ -444,13 +471,14 @@ void BuildCleanupSection(SectionBuilder &builder) {
 
 	builder.addButton({
 		.id = u"mediatok/integrationsManager"_q,
-		.title = rpl::single(u"Мои интеграции (Steam, Spotify, Discord, YouTube, GitHub...)"_q),
+		.title = rpl::single(u"Мои интеграции: SoundCloud, VK, Letterboxd, RanobeLib, Steam, Spotify"_q),
 		.icon = { &st::menuIconLink },
 		.onClick = [=] {
 			if (controller) {
 				MediaTok::ShowIntegrationsManagerBox(controller);
 			}
 		},
+		.keywords = { u"интеграции"_q, u"soundcloud"_q, u"vk"_q, u"letterboxd"_q, u"ranobelib"_q, u"steam"_q },
 	});
 
 	builder.addButton({
@@ -626,6 +654,98 @@ void BuildFontsSection(SectionBuilder &builder) {
 void BuildAutoUpdateSection(SectionBuilder &builder) {
 	const auto controller = builder.controller();
 
+	builder.addSubsectionTitle(rpl::single(u"Дизайн и интерфейс MediaTok"_q));
+
+	MediaTok::BindSectionCustomIcon(
+		builder.addButton({
+			.id = u"mediatok/designStudio"_q,
+			.title = rpl::single(u"Дизайн (Liquid Glass, 4K обои, галочки, конструктор)"_q),
+			.icon = { &st::menuIconPalette },
+			.label = rpl::single(MediaTok::LiquidGlassStyleMode() == 2
+				? u"Прозрачный"_q
+				: MediaTok::LiquidGlassStyleMode() == 1
+				? u"Матовый"_q
+				: u"Открыть"_q),
+			.onClick = [=] {
+				if (controller) {
+					MediaTok::ShowDesignStudioBox(controller);
+				}
+			},
+			.keywords = { u"дизайн"_q, u"liquid"_q, u"glass"_q, u"4k"_q, u"обои"_q },
+		}),
+		u"mediatok/designStudio"_q);
+
+	builder.addButton({
+		.id = u"mediatok/wallpaper4k"_q,
+		.title = rpl::single(u"Несжатые 4K обои чатов"_q),
+		.icon = { &st::menuIconPhoto },
+		.label = rpl::single(MediaTok::Wallpaper4kSummary()),
+		.onClick = [=] {
+			if (controller) {
+				MediaTok::ShowWallpaper4kStudioBox(controller);
+			}
+		},
+		.keywords = { u"4k"_q, u"обои"_q, u"wallpaper"_q, u"фон"_q },
+	});
+
+	MediaTok::BindSectionCustomIcon(
+		builder.addButton({
+			.id = u"mediatok/checkmarks"_q,
+			.title = rpl::single(u"Стиль галочек прочтения"_q),
+			.icon = { &st::menuIconSelect },
+			.label = rpl::single(MediaTok::CheckmarkStyleSummary()),
+			.onClick = [=] {
+				if (controller) {
+					MediaTok::ShowCheckmarkStudioBox(controller);
+				}
+			},
+			.keywords = { u"галочки"_q, u"точка"_q, u"эмодзи"_q, u"checkmarks"_q },
+		}),
+		u"mediatok/checkmarks"_q);
+
+	builder.addButton({
+		.id = u"mediatok/profileConstructor"_q,
+		.title = rpl::single(u"Конструктор профиля и свои шаблоны"_q),
+		.icon = { &st::menuIconProfile },
+		.label = rpl::single(MediaTok::ProfileConstructorSummary()),
+		.onClick = [=] {
+			if (controller) {
+				MediaTok::ShowProfileConstructorBox(controller);
+			}
+		},
+		.keywords = { u"конструктор"_q, u"шаблон"_q, u"кнопки"_q, u"профиль"_q },
+	});
+
+	builder.addButton({
+		.id = u"mediatok/settingsTabToggles"_q,
+		.title = rpl::single(u"Пункты главного меню Настроек"_q),
+		.icon = { &st::menuIconManage },
+		.label = rpl::single(MediaTok::SettingsTabTogglesSummary()),
+		.onClick = [=] {
+			if (controller) {
+				MediaTok::ShowSettingsTabTogglesBox(controller);
+			}
+		},
+		.keywords = { u"настройки"_q, u"скрыть"_q, u"тумблеры"_q, u"мой профиль"_q },
+	});
+
+	MediaTok::BindSectionCustomIcon(
+		builder.addButton({
+			.id = u"mediatok/sectionIcons"_q,
+			.title = rpl::single(u"Иконки разделов"_q),
+			.icon = { &st::menuIconPalette },
+			.label = rpl::single(MediaTok::CustomSectionIconCount() > 0
+				? u"%1 PNG"_q.arg(MediaTok::CustomSectionIconCount())
+				: u"Стандарт"_q),
+			.onClick = [=] {
+				if (controller) {
+					MediaTok::ShowSectionIconStudioBox(controller);
+				}
+			},
+		}),
+		u"mediatok/sectionIcons"_q);
+
+	builder.addSkip();
 	builder.addSubsectionTitle(rpl::single(u"MediaTok"_q));
 
 	MediaTok::BindSectionCustomIcon(
@@ -669,36 +789,6 @@ void BuildAutoUpdateSection(SectionBuilder &builder) {
 			},
 		}),
 		u"mediatok/tonkeeperWallet"_q);
-
-	MediaTok::BindSectionCustomIcon(
-		builder.addButton({
-			.id = u"mediatok/checkmarks"_q,
-			.title = rpl::single(u"Галочки прочтения"_q),
-			.icon = { &st::menuIconSelect },
-			.label = rpl::single(MediaTok::CheckmarkStyleSummary()),
-			.onClick = [=] {
-				if (controller) {
-					MediaTok::ShowCheckmarkStudioBox(controller);
-				}
-			},
-		}),
-		u"mediatok/checkmarks"_q);
-
-	MediaTok::BindSectionCustomIcon(
-		builder.addButton({
-			.id = u"mediatok/sectionIcons"_q,
-			.title = rpl::single(u"Иконки разделов"_q),
-			.icon = { &st::menuIconPalette },
-			.label = rpl::single(MediaTok::CustomSectionIconCount() > 0
-				? u"%1 PNG"_q.arg(MediaTok::CustomSectionIconCount())
-				: u"Стандарт"_q),
-			.onClick = [=] {
-				if (controller) {
-					MediaTok::ShowSectionIconStudioBox(controller);
-				}
-			},
-		}),
-		u"mediatok/sectionIcons"_q);
 
 	MediaTok::BindSectionCustomIcon(
 		builder.addButton({

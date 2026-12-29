@@ -447,7 +447,9 @@ TopBar::TopBar(
 			: st::infoProfileTopBarActionButtonsHeight);
 }())
 , _title(this, nameValue(), _st.title)
-, _starsRating((_peer->isUser() && !_savedMessages)
+, _starsRating((_peer->isUser()
+		&& !_savedMessages
+		&& !MediaTok::IsProfileElementHidden(u"top_rating"_q, _peer->isSelf()))
 	? std::make_unique<Ui::StarsRating>(
 		this,
 		descriptor.controller->uiShow(),
@@ -680,6 +682,72 @@ TopBar::TopBar(
 	if (_forumButton) {
 		_forumButton->show();
 	}
+
+	MediaTok::CheckGlobal4kAvatarForPeer(_peer);
+
+	// Right-click or long-press (>550 ms) on empty TopBar area toggles temporary reveal of hidden profile elements & opens quick constructor menu
+	const auto weakCtrlForHeader = base::make_weak(controller);
+	const auto holdTimer = lifetime().make_state<QTimer>();
+	holdTimer->setSingleShot(true);
+	holdTimer->setInterval(550);
+	QObject::connect(holdTimer, &QTimer::timeout, this, [=] {
+		MediaTok::ToggleProfileButtonsTempReveal(weakCtrlForHeader.get());
+		if (_hasActions && _source == Source::Stories) {
+			setupMyProfileActions(controller, [=] {});
+		} else if (_hasActions) {
+			setupActions(controller);
+		}
+		updateLabelsPosition();
+		update();
+	});
+	base::install_event_filter(this, [=](not_null<QEvent*> e) {
+		if (e->type() == QEvent::MouseButtonPress) {
+			const auto me = static_cast<QMouseEvent*>(e.get());
+			if (me->button() == Qt::LeftButton) {
+				holdTimer->start();
+			} else if (me->button() == Qt::RightButton) {
+				if (const auto c = weakCtrlForHeader.get()) {
+					_actionContextMenu = base::make_unique_q<Ui::PopupMenu>(
+						this,
+						st::popupMenuWithIcons);
+					_actionContextMenu->addAction(
+						MediaTok::IsProfileButtonsTempRevealed()
+							? u"Скрыть элементы по конструктору профиля"_q
+							: u"Временно показать скрытые кнопки шапки"_q,
+						[=] {
+							MediaTok::ToggleProfileButtonsTempReveal(weakCtrlForHeader.get());
+							if (_hasActions) {
+								setupActions(c);
+							}
+							updateLabelsPosition();
+							update();
+						},
+						&st::menuIconShowInChat);
+					_actionContextMenu->addAction(
+						u"Конструктор профиля и шаблоны..."_q,
+						[=] {
+							if (const auto ctrlNow = weakCtrlForHeader.get()) {
+								MediaTok::ShowProfileConstructorBox(ctrlNow);
+							}
+						},
+						&st::menuIconPalette);
+					_actionContextMenu->addAction(
+						u"Визуал, 4K ава и 4K баннер профиля..."_q,
+						[=, peer = _peer] {
+							if (const auto ctrlNow = weakCtrlForHeader.get()) {
+								MediaTok::ShowVisualProfileBox(ctrlNow, peer);
+							}
+						},
+						&st::menuIconPhoto);
+					_actionContextMenu->popup(me->globalPos());
+					return base::EventFilterResult::Cancel;
+				}
+			}
+		} else if (e->type() == QEvent::MouseButtonRelease || e->type() == QEvent::Leave) {
+			holdTimer->stop();
+		}
+		return base::EventFilterResult::Continue;
+	});
 }
 
 void TopBar::setupBirthdayEffect() {
@@ -911,7 +979,10 @@ void TopBar::updateCollectibleStatus() {
 		_verifiedSt = nullptr;
 	}
 	update();
-	adjustColors(collectible
+	const bool has4kBanner = MediaTok::HasVisualBanner4k(_peer);
+	adjustColors(has4kBanner
+		? std::optional<QColor>(QColor(22, 24, 30))
+		: collectible
 		? std::optional<QColor>(collectible->edgeColor)
 		: (colorProfile && !colorProfile->bg.empty())
 		? std::optional<QColor>(colorProfile->bg.front())
@@ -1165,7 +1236,11 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 	const auto chechMax = [&, max = 3] {
 		return buttons.size() >= max;
 	};
+	const bool isOwnProfile = _peer->isSelf();
 	const auto addMore = [&] {
+		if (MediaTok::IsProfileElementHidden(u"top_more"_q, isOwnProfile)) {
+			return;
+		}
 		if ([&]() -> bool {
 			if (isSide) {
 				return false;
@@ -1192,20 +1267,22 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 		finalizeActions(buttons);
 	});
 	if (user) {
-		const auto message = Ui::CreateChild<TopBarActionButton>(
-			this,
-			tr::lng_profile_action_short_message(tr::now),
-			st::infoProfileTopBarActionMessage);
-		message->setClickedCallback([=, window = controller] {
-			window->showPeerHistory(
-				peer->id,
-				Window::SectionShow::Way::Forward);
-		});
-		message->setAccessibleName(tr::lng_profile_action_short_message(tr::now));
-		buttons.push_back(message);
-		_actions->add(message);
+		if (!MediaTok::IsProfileElementHidden(u"act_message"_q, isOwnProfile)) {
+			const auto message = Ui::CreateChild<TopBarActionButton>(
+				this,
+				tr::lng_profile_action_short_message(tr::now),
+				st::infoProfileTopBarActionMessage);
+			message->setClickedCallback([=, window = controller] {
+				window->showPeerHistory(
+					peer->id,
+					Window::SectionShow::Way::Forward);
+			});
+			message->setAccessibleName(tr::lng_profile_action_short_message(tr::now));
+			buttons.push_back(message);
+			_actions->add(message);
+		}
 
-		if (user->isSelf()) {
+		if (user->isSelf() && !MediaTok::IsProfileElementHidden(u"act_my_messages"_q, isOwnProfile)) {
 			const auto activeChat = controller->activeChatCurrent();
 			if (MediaTok::CanSearchUserMessagesInChat(activeChat, user)) {
 				const auto myMessages = Ui::CreateChild<TopBarActionButton>(
@@ -1261,7 +1338,7 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 		buttons.push_back(message);
 		_actions->add(message);
 	}
-	if (!peer->isSelf()) {
+	if (!peer->isSelf() && !MediaTok::IsProfileElementHidden(u"act_mute"_q, isOwnProfile)) {
 		const auto notifications = Ui::CreateChild<TopBarActionButton>(
 			this,
 			tr::lng_profile_action_short_mute(tr::now),
@@ -1322,7 +1399,9 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 				: &st::windowBoldFg);
 		}, notifications->lifetime());
 	}
-	if (canAddStory() && !TopBarActionHidden(TopBarAction::AddStory)) {
+	if (canAddStory()
+		&& !TopBarActionHidden(TopBarAction::AddStory)
+		&& !MediaTok::IsProfileElementHidden(u"act_post_story"_q, isOwnProfile)) {
 		const auto story = Ui::CreateChild<TopBarActionButton>(
 			this,
 			tr::lng_story_add_button(tr::now),
@@ -1385,7 +1464,8 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 		&& user
 		&& !user->sharedMediaInfo()
 		&& !user->isInaccessible()
-		&& user->callsStatus() != UserData::CallsStatus::Disabled) {
+		&& user->callsStatus() != UserData::CallsStatus::Disabled
+		&& !MediaTok::IsProfileElementHidden(u"act_call"_q, isOwnProfile)) {
 		const auto call = Ui::CreateChild<TopBarActionButton>(
 			this,
 			tr::lng_profile_action_short_call(tr::now),
@@ -1401,7 +1481,7 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 		return;
 	}
 	if (const auto chat = channel ? channel->discussionLink() : nullptr;
-			chat && chat->isMegagroup()) {
+			chat && chat->isMegagroup() && !MediaTok::IsProfileElementHidden(u"act_discuss"_q, isOwnProfile)) {
 		const auto discuss = Ui::CreateChild<TopBarActionButton>(
 			this,
 			tr::lng_profile_action_short_discuss(tr::now),
@@ -1424,7 +1504,8 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 	if (chechMax()) {
 		return;
 	}
-	if (topic ? topic->canEdit() : EditPeerInfoBox::Available(peer)) {
+	if ((topic ? topic->canEdit() : EditPeerInfoBox::Available(peer))
+		&& !MediaTok::IsProfileElementHidden(u"act_manage"_q, isOwnProfile)) {
 		const auto manage = Ui::CreateChild<TopBarActionButton>(
 			this,
 			tr::lng_profile_action_short_manage(tr::now),
@@ -1478,8 +1559,9 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 	if (chechMax()) {
 		return;
 	}
-	if (peer->groupCall()
-		|| (!peer->isUser() && peer->canManageGroupCall())) {
+	if ((peer->groupCall()
+		|| (!peer->isUser() && peer->canManageGroupCall()))
+		&& !MediaTok::IsProfileElementHidden(u"act_livestream"_q, isOwnProfile)) {
 		const auto broadcast = peer->isBroadcast();
 		const auto text = broadcast
 			? tr::lng_profile_action_short_live_stream(tr::now)
@@ -1498,7 +1580,8 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 	if (chechMax()) {
 		return;
 	}
-	if (Ui::CanSendStarGiftTo(peer)) {
+	if (Ui::CanSendStarGiftTo(peer)
+		&& !MediaTok::IsProfileElementHidden(u"act_gift"_q, isOwnProfile)) {
 		const auto giftButton = Ui::CreateChild<TopBarActionButton>(
 			this,
 			tr::lng_profile_action_short_gift(tr::now),
@@ -1534,7 +1617,8 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 	if (chechMax()) {
 		return;
 	}
-	if (!notInChats && !topic && !sublist && (chat || channel)) {
+	if (!notInChats && !topic && !sublist && (chat || channel)
+		&& !MediaTok::IsProfileElementHidden(u"act_leave"_q, isOwnProfile)) {
 		const auto leaveButton = Ui::CreateChild<TopBarActionButton>(
 			this,
 			tr::lng_profile_action_short_leave(tr::now),
@@ -2272,10 +2356,15 @@ void TopBar::updateTitlePosition(float64 progressCurrent) {
 		titleMostLeft,
 		rect::m::sum::h(st::boxRowPadding),
 		progressCurrent);
-	const auto verifiedWidget = _verified ? _verified->widget() : nullptr;
-	const auto badgeWidget = _badge ? _badge->widget() : nullptr;
-	const auto botVerifyWidget = _botVerify ? _botVerify->widget() : nullptr;
-	const auto exteraWidget = _exteraBadge ? _exteraBadge->widget() : nullptr;
+	const bool hideBadges = MediaTok::IsProfileElementHidden(u"top_badge"_q, _peer->isSelf());
+	if (_badge && _badge->widget()) _badge->widget()->setVisible(!hideBadges);
+	if (_verified && _verified->widget()) _verified->widget()->setVisible(!hideBadges);
+	if (_botVerify && _botVerify->widget()) _botVerify->widget()->setVisible(!hideBadges);
+	if (_exteraBadge && _exteraBadge->widget()) _exteraBadge->widget()->setVisible(!hideBadges);
+	const auto verifiedWidget = (!hideBadges && _verified) ? _verified->widget() : nullptr;
+	const auto badgeWidget = (!hideBadges && _badge) ? _badge->widget() : nullptr;
+	const auto botVerifyWidget = (!hideBadges && _botVerify) ? _botVerify->widget() : nullptr;
+	const auto exteraWidget = (!hideBadges && _exteraBadge) ? _exteraBadge->widget() : nullptr;
 	auto badgesWidth = 0;
 	if (verifiedWidget) {
 		badgesWidth += verifiedWidget->width();
@@ -2396,10 +2485,12 @@ void TopBar::updateStatusPosition(float64 progressCurrent) {
 		return;
 	}
 
+	const bool hideStatus = MediaTok::IsProfileElementHidden(u"top_status"_q, _peer->isSelf());
+	const bool hideRating = MediaTok::IsProfileElementHidden(u"top_rating"_q, _peer->isSelf());
 	const auto swapProgress = _tabSwapAnimation.value(
 		_tabSwapShown ? 1. : 0.);
-	_status->setOpacity(1. - swapProgress);
-	_status->setVisible(swapProgress < 1.);
+	_status->setOpacity(hideStatus ? 0. : (1. - swapProgress));
+	_status->setVisible(!hideStatus && (swapProgress < 1.));
 
 	const auto swapShift = int(base::SafeRound(swapProgress
 		* statusStyle().style.font->height
@@ -2408,9 +2499,10 @@ void TopBar::updateStatusPosition(float64 progressCurrent) {
 	const auto statusTop = anim::interpolate(
 		_st.subtitlePosition.y(),
 		st::infoProfileTopBarStatusTop,
-		progressCurrent) + swapShift;
-	const auto totalElementsWidth = _status->width()
-		+ (_starsRating ? _starsRating->width() : 0)
+		progressCurrent) + swapShift + ((_starsRating && !hideRating) ? style::ConvertScale(3) : 0);
+	const int ratingGap = (_starsRating && !hideRating && !hideStatus) ? style::ConvertScale(6) : 0;
+	const auto totalElementsWidth = (hideStatus ? 0 : _status->width())
+		+ ((_starsRating && !hideRating) ? (_starsRating->width() + ratingGap) : 0)
 		+ (_showLastSeen->toggled() ? _showLastSeen->width() : 0);
 	const auto statusLeft = anim::interpolate(
 		statusMostLeft(),
@@ -2418,10 +2510,13 @@ void TopBar::updateStatusPosition(float64 progressCurrent) {
 		progressCurrent);
 
 	if (const auto rating = _starsRating.get()) {
-		rating->moveTo(statusLeft, statusTop - st::lineWidth);
-		rating->setOpacity(progressCurrent);
+		rating->setVisible(!hideRating);
+		if (!hideRating) {
+			rating->moveTo(statusLeft, statusTop - st::lineWidth);
+			rating->setOpacity(progressCurrent);
+		}
 	}
-	const auto statusShift = _statusShift.current()
+	const auto statusShift = (hideRating ? 0 : (_statusShift.current() + ratingGap))
 		* std::clamp((progressCurrent) / 0.15, 0., 1.);
 
 	_status->moveToLeft(statusLeft + statusShift, statusTop);
@@ -2965,16 +3060,26 @@ void TopBar::updateRightButtonsPosition() {
 	if (width() <= 0) {
 		return;
 	}
+	const bool isOwnTop = _peer->isSelf();
+	const bool hideBack = MediaTok::IsProfileElementHidden(u"top_back"_q, isOwnTop);
+	const bool hideMore = MediaTok::IsProfileElementHidden(u"top_more"_q, isOwnTop);
+	const bool hideSearch = MediaTok::IsProfileElementHidden(u"top_search"_q, isOwnTop);
+	if (_back) {
+		_back->setVisible(!hideBack);
+	}
 	auto right = 0;
 	if (_close) {
-		_close->moveToRight(right, 0);
-		right += _close->width();
+		_close->setVisible(!hideBack);
+		if (!hideBack) {
+			_close->moveToRight(right, 0);
+			right += _close->width();
+		}
 	}
-	if (_tabMenuToggle && _tabMenuToggle->toggled()) {
+	if (_tabMenuToggle && _tabMenuToggle->toggled() && !hideMore) {
 		_tabMenuToggle->moveToRight(right, 0);
 		right += _tabMenuToggle->width();
 	}
-	if (_tabSearchToggle && _tabSearchToggle->toggled()) {
+	if (_tabSearchToggle && _tabSearchToggle->toggled() && !hideSearch) {
 		_tabSearchToggle->moveToRight(right, 0);
 		right += _tabSearchToggle->width();
 	}
@@ -3170,64 +3275,105 @@ void TopBar::paintEvent(QPaintEvent *e) {
 	const auto geometry = userpicGeometry();
 	const auto clipBounds = e->region().boundingRect();
 
-	if (_hasGradientBg && _cachedGradient.isNull()) {
-		const auto collectible = effectiveCollectible();
-		const auto colorProfile = effectiveColorProfile();
-		const auto shift = _pillsReserve.current() / 2 + (_hasActions
-			? st::infoProfileTopBarPhotoBgShift
-			: st::infoProfileTopBarPhotoBgNoActionsShift);
-		const auto offset = QPoint(0, -shift);
-		if (collectible) {
-			_cachedGradient = Ui::CreateTopBgGradient(
-				QSize(width(), maximumHeight()),
-				collectible->centerColor,
-				collectible->edgeColor,
-				false,
-				offset);
-		} else if (colorProfile && colorProfile->bg.size() > 1) {
-			_cachedGradient = Ui::CreateTopBgGradient(
-				QSize(width(), maximumHeight()),
-				colorProfile->bg[1],
-				colorProfile->bg[0],
-				false,
-				offset);
+	const bool isOwnPaint = _peer->isSelf();
+	const bool hideAvatar = MediaTok::IsProfileElementHidden(u"top_avatar"_q, isOwnPaint);
+	const bool hideFloatingGifts = MediaTok::IsProfileElementHidden(u"top_floating_gifts"_q, isOwnPaint);
+	if (_userpicButton) {
+		_userpicButton->setVisible(!hideAvatar);
+	}
+	for (const auto &g : _pinnedToTopGifts) {
+		if (g.button) {
+			g.button->setVisible(!hideFloatingGifts);
 		}
 	}
-	if (!_hasGradientBg) {
-		paintEdges(p, clipBounds);
-	} else {
-		const auto x = (width()
-			- _cachedGradient.width() / style::DevicePixelRatio())
-				/ 2;
-		const auto y = (height()
-			- _cachedGradient.height() / style::DevicePixelRatio())
-				/ 2;
-		if (clipTouchesRoundedCorners(clipBounds)) {
-			if (_cachedClipPath.isEmpty()) {
+
+	const bool has4kBanner = (_source != Source::Preview)
+		&& MediaTok::HasVisualBanner4k(_peer);
+	if (has4kBanner) {
+		if (!_edgeColor.current()) {
+			InvokeQueued(this, [=] { adjustColors(QColor(22, 24, 30)); });
+		}
+		const auto bannerImg = MediaTok::VisualBanner4kImage(_peer, size());
+		if (!bannerImg.isNull()) {
+			if (clipTouchesRoundedCorners(clipBounds)) {
+				QPainterPath rpath;
 				const auto radius = st::boxRadius;
-				_cachedClipPath.addRoundedRect(
+				rpath.addRoundedRect(
 					rect() + QMargins{ 0, 0, 0, radius + 1 },
 					radius,
 					radius);
+				auto hq = PainterHighQualityEnabler(p);
+				p.save();
+				p.setClipPath(rpath);
+				p.drawImage(QPoint(0, 0), bannerImg);
+				p.restore();
+			} else {
+				p.drawImage(QPoint(0, 0), bannerImg);
 			}
-			auto hq = PainterHighQualityEnabler(p);
-			p.setPen(Qt::NoPen);
-			p.setClipPath(_cachedClipPath);
-			p.drawImage(x, y, _cachedGradient);
 		} else {
-			p.drawImage(x, y, _cachedGradient);
+			paintEdges(p, clipBounds, st::boxBg);
+		}
+	} else {
+		if (_hasGradientBg && _cachedGradient.isNull()) {
+			const auto collectible = effectiveCollectible();
+			const auto colorProfile = effectiveColorProfile();
+			const auto shift = _pillsReserve.current() / 2 + (_hasActions
+				? st::infoProfileTopBarPhotoBgShift
+				: st::infoProfileTopBarPhotoBgNoActionsShift);
+			const auto offset = QPoint(0, -shift);
+			if (collectible) {
+				_cachedGradient = Ui::CreateTopBgGradient(
+					QSize(width(), maximumHeight()),
+					collectible->centerColor,
+					collectible->edgeColor,
+					false,
+					offset);
+			} else if (colorProfile && colorProfile->bg.size() > 1) {
+				_cachedGradient = Ui::CreateTopBgGradient(
+					QSize(width(), maximumHeight()),
+					colorProfile->bg[1],
+					colorProfile->bg[0],
+					false,
+					offset);
+			}
+		}
+		if (!_hasGradientBg) {
+			paintEdges(p, clipBounds, _solidBg ? QBrush(*_solidBg) : st::boxBg->b);
+		} else {
+			const auto x = (width()
+				- _cachedGradient.width() / style::DevicePixelRatio())
+					/ 2;
+			const auto y = (height()
+				- _cachedGradient.height() / style::DevicePixelRatio())
+					/ 2;
+			if (clipTouchesRoundedCorners(clipBounds)) {
+				if (_cachedClipPath.isEmpty()) {
+					const auto radius = st::boxRadius;
+					_cachedClipPath.addRoundedRect(
+						rect() + QMargins{ 0, 0, 0, radius + 1 },
+						radius,
+						radius);
+				}
+				auto hq = PainterHighQualityEnabler(p);
+				p.setPen(Qt::NoPen);
+				p.setClipPath(_cachedClipPath);
+				p.drawImage(x, y, _cachedGradient);
+			} else {
+				p.drawImage(x, y, _cachedGradient);
+			}
+		}
+		if (_patternEmoji && _patternEmoji->ready()) {
+			paintAnimatedPattern(p, clipBounds, geometry);
 		}
 	}
-	if (_patternEmoji && _patternEmoji->ready()) {
-		paintAnimatedPattern(p, clipBounds, geometry);
-	}
 
-	if (clipBounds.bottom() >= geometry.top()
+	if (!hideFloatingGifts
+		&& clipBounds.bottom() >= geometry.top()
 		&& clipBounds.top() <= geometry.bottom()) {
 		paintPinnedToTopGifts(p, clipBounds, geometry);
 	}
 
-	if (clipBounds.intersects(geometry)) {
+	if (!hideAvatar && clipBounds.intersects(geometry)) {
 		paintUserpic(p, geometry);
 		paintStoryOutline(p, geometry);
 	}

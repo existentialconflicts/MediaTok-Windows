@@ -123,6 +123,9 @@ public:
 		return _userpic.data();
 	}
 
+protected:
+	void paintEvent(QPaintEvent *e) override;
+
 private:
 	void setupChildGeometry();
 	void initViewers();
@@ -261,9 +264,23 @@ Cover::Cover(
 	_qrButton->setClickedCallback([=, show = controller->uiShow()] {
 		Ui::DefaultShowFillPeerQrBoxCallback(show, _user);
 	});
-	_qrButton->show();
+	_qrButton->setVisible(!MediaTok::IsProfileElementHidden(u"top_qr"_q, true));
 	refreshNameGeometry(width());
 	refreshQrButtonGeometry(width());
+}
+
+void Cover::paintEvent(QPaintEvent *e) {
+	const bool hasBanner = MediaTok::HasVisualBanner4k(_user);
+	_name->setTextColorOverride(hasBanner ? std::make_optional(QColor(255, 255, 255)) : std::nullopt);
+	_id->setTextColorOverride(hasBanner ? std::make_optional(QColor(230, 234, 242)) : std::nullopt);
+	if (hasBanner) {
+		QPainter p(this);
+		const auto img = MediaTok::VisualBanner4kImage(_user, size());
+		if (!img.isNull()) {
+			p.drawImage(QPoint(0, 0), img);
+		}
+	}
+	Ui::FixedHeightWidget::paintEvent(e);
 }
 
 Cover::~Cover() = default;
@@ -398,7 +415,16 @@ void BuildSectionButtons(SectionBuilder &builder) {
 		.title = tr::ayu_AyuPreferences(),
 		.targetSection = AyuMain::Id(),
 		.icon = { &st::menuIconPremium },
-		.keywords = { u"ayu"_q },
+		.keywords = { u"ayu"_q, u"mediatok"_q },
+	});
+	builder.addButton({
+		.id = u"mediatok/designQuick"_q,
+		.title = rpl::single(u"Дизайн MediaTok (Liquid Glass, 4K обои, галочки, конструктор)"_q),
+		.icon = { &st::menuIconPalette },
+		.onClick = [=] {
+			MediaTok::ShowDesignStudioBox(controller);
+		},
+		.keywords = { u"design"_q, u"liquid"_q, u"glass"_q, u"дизайн"_q, u"конструктор"_q },
 	});
 	builder.addSkip();
 	builder.addDivider();
@@ -412,29 +438,33 @@ void BuildSectionButtons(SectionBuilder &builder) {
 				controller->showSection(
 					Info::Stories::MakeMyProfile(session->user()));
 			},
-			.keywords = { u"profile"_q, u"edit"_q, u"information"_q },
+			.keywords = { u"profile"_q, u"edit"_q, u"information"_q, u"мой профиль"_q },
+			.shown = MediaTok::SettingsMainRowShownValue(u"my_account"_q),
 		});
 	}
 
-	builder.addSectionButton({
+	builder.addButton({
 		.title = tr::lng_settings_section_notify(),
-		.targetSection = NotificationsId(),
 		.icon = { &st::menuIconNotifications },
+		.onClick = [=] { showOther(NotificationsId()); },
 		.keywords = { u"alerts"_q, u"sounds"_q, u"badge"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"notifications"_q),
 	});
 
-	builder.addSectionButton({
+	builder.addButton({
 		.title = tr::lng_settings_section_privacy(),
-		.targetSection = PrivacySecurityId(),
 		.icon = { &st::menuIconLock },
+		.onClick = [=] { showOther(PrivacySecurityId()); },
 		.keywords = { u"security"_q, u"passcode"_q, u"password"_q, u"2fa"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"privacy"_q),
 	});
 
-	builder.addSectionButton({
+	builder.addButton({
 		.title = tr::lng_settings_section_chat_settings(),
-		.targetSection = ChatId(),
 		.icon = { &st::menuIconChatBubble },
+		.onClick = [=] { showOther(ChatId()); },
 		.keywords = { u"themes"_q, u"appearance"_q, u"stickers"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"chat_settings"_q),
 	});
 
 	{ // Folders
@@ -467,22 +497,27 @@ void BuildSectionButtons(SectionBuilder &builder) {
 			.icon = { &st::menuIconShowInFolder },
 			.onClick = [=] { showOther(FoldersId()); },
 			.keywords = { u"filters"_q, u"tabs"_q },
-			.shown = std::move(shownProducer),
+			.shown = rpl::combine(
+				std::move(shownProducer),
+				MediaTok::SettingsMainRowShownValue(u"folders"_q),
+				rpl::mappers::_1 && rpl::mappers::_2),
 		});
 	}
 
-	builder.addSectionButton({
+	builder.addButton({
 		.title = tr::lng_settings_advanced(),
-		.targetSection = AdvancedId(),
 		.icon = { &st::menuIconManage },
+		.onClick = [=] { showOther(AdvancedId()); },
 		.keywords = { u"performance"_q, u"proxy"_q, u"experimental"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"advanced"_q),
 	});
 
-	builder.addSectionButton({
+	builder.addButton({
 		.title = tr::lng_settings_section_devices(),
-		.targetSection = CallsId(),
 		.icon = { &st::menuIconUnmute },
+		.onClick = [=] { showOther(CallsId()); },
 		.keywords = { u"sessions"_q, u"calls"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"devices"_q),
 	});
 
 	builder.addButton({
@@ -493,6 +528,7 @@ void BuildSectionButtons(SectionBuilder &builder) {
 			controller->show(Box(PowerSavingBox, PowerSaving::Flags()));
 		},
 		.keywords = { u"battery"_q, u"animations"_q, u"power"_q, u"saving"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"power_saving"_q),
 	});
 
 	builder.addButton({
@@ -509,11 +545,12 @@ void BuildSectionButtons(SectionBuilder &builder) {
 			Guard = LanguageBox::Show(controller);
 		},
 		.keywords = { u"translate"_q, u"localization"_q, u"language"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"language"_q),
 	});
 }
 
 void BuildInterfaceScale(SectionBuilder &builder) {
-	if (!HasInterfaceScale()) {
+	if (!HasInterfaceScale() || MediaTok::IsSettingsMainRowHidden(u"interface_scale"_q)) {
 		return;
 	}
 
@@ -556,6 +593,7 @@ void BuildPremiumSection(SectionBuilder &builder) {
 			showOther(PremiumId());
 		},
 		.keywords = { u"subscription"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"premium"_q),
 	});
 
 	session->credits().load();
@@ -574,6 +612,7 @@ void BuildPremiumSection(SectionBuilder &builder) {
 			showOther(CreditsId());
 		},
 		.keywords = { u"stars"_q, u"balance"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"stars"_q),
 	});
 
 	session->credits().tonLoad();
@@ -590,8 +629,10 @@ void BuildPremiumSection(SectionBuilder &builder) {
 			showOther(CurrencyId());
 		},
 		.keywords = { u"ton"_q, u"crypto"_q, u"wallet"_q },
-		.shown = session->credits().tonBalanceValue(
-		) | rpl::map([](CreditsAmount c) { return !c.empty(); }),
+		.shown = rpl::combine(
+			session->credits().tonBalanceValue() | rpl::map([](CreditsAmount c) { return !c.empty(); }),
+			MediaTok::SettingsMainRowShownValue(u"ton"_q),
+			rpl::mappers::_1 && rpl::mappers::_2),
 	});
 
 	builder.addButton({
@@ -600,6 +641,7 @@ void BuildPremiumSection(SectionBuilder &builder) {
 		.icon = { .icon = &st::menuIconShop },
 		.onClick = [=] { showOther(BusinessId()); },
 		.keywords = { u"work"_q, u"company"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"business"_q),
 	});
 
 	if (session->premiumCanBuy()) {
@@ -609,6 +651,7 @@ void BuildPremiumSection(SectionBuilder &builder) {
 			.icon = { .icon = &st::menuIconGiftPremium },
 			.onClick = [=] { Ui::ChooseStarGiftRecipient(controller); },
 			.keywords = { u"present"_q, u"send"_q },
+			.shown = MediaTok::SettingsMainRowShownValue(u"send_gift"_q),
 		});
 	}
 
@@ -645,6 +688,7 @@ void BuildHelpSection(SectionBuilder &builder) {
 			u"legend"_q,
 			u"gestures"_q,
 		},
+		.shown = MediaTok::SettingsMainRowShownValue(u"faq"_q),
 	});
 	if (faq) {
 		const auto legend = Ui::CreateChild<CircleRippleIconButton>(
@@ -670,6 +714,7 @@ void BuildHelpSection(SectionBuilder &builder) {
 		.icon = { &st::menuIconEmojiObjects },
 		.onClick = [=] { OpenFeatures(controller); },
 		.keywords = { u"tips"_q, u"tutorial"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"features"_q),
 	});
 
 	builder.addButton({
@@ -678,6 +723,7 @@ void BuildHelpSection(SectionBuilder &builder) {
 		.icon = { &st::menuIconDiscussion },
 		.onClick = [=] { OpenAskQuestionConfirm(controller); },
 		.keywords = { u"contact"_q, u"feedback"_q },
+		.shown = MediaTok::SettingsMainRowShownValue(u"ask_question"_q),
 	});
 
 	builder.addSkip();
@@ -767,11 +813,13 @@ void Main::setupContent() {
 
 	const auto window = controller();
 	const auto session = &window->session();
-	const auto cover = content->add(object_ptr<Cover>(
-		content,
-		window,
-		session->user()));
-	_userpic = cover->userpic();
+	const auto coverWrap = content->add(
+		object_ptr<Ui::SlideWrap<Cover>>(
+			content,
+			object_ptr<Cover>(content, window, session->user())));
+	coverWrap->toggleOn(MediaTok::SettingsMainRowShownValue(u"cover"_q));
+	coverWrap->finishAnimating();
+	_userpic = coverWrap->entity()->userpic();
 
 	const SectionBuildMethod buildMethod = [](
 			not_null<Ui::VerticalLayout*> container,
@@ -1111,7 +1159,7 @@ void SetupInterfaceScale(
 		not_null<Window::Controller*> window,
 		not_null<Ui::VerticalLayout*> container,
 		bool icon) {
-	if (!HasInterfaceScale()) {
+	if (!HasInterfaceScale() || MediaTok::IsSettingsMainRowHidden(u"interface_scale"_q)) {
 		return;
 	}
 

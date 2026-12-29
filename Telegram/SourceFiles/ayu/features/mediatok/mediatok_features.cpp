@@ -2457,9 +2457,12 @@ bool HandleOutgoingText(
 	}
 
 	if (cmd == u".delme"_q) {
-		if (rest.isEmpty()) {
-			controller->showToast(u"MediaTok: удаляю все ваши сообщения в этом чате..."_q);
-			DeleteMyMessagesInPeer(peer, controller);
+		if (rest.isEmpty() || rest.compare(u"ui"_q, Qt::CaseInsensitive) == 0 || rest.compare(u"box"_q, Qt::CaseInsensitive) == 0) {
+			ShowMassDeleteOwnMessagesBox(controller, peer);
+			return true;
+		}
+		if (rest.compare(u"log"_q, Qt::CaseInsensitive) == 0) {
+			ShowMassDeleteLogBox(controller);
 			return true;
 		}
 		bool isCount = false;
@@ -2482,7 +2485,17 @@ bool HandleOutgoingText(
 				base::unixtime::now() - *secs);
 			return true;
 		}
-		controller->showToast(u"Использование: .delme [число | 30m | 2h | 7d]"_q);
+		ShowMassDeleteOwnMessagesBox(controller, peer);
+		return true;
+	}
+
+	if (cmd == u".design"_q || cmd == u".liquid"_q || cmd == u".wallpaper4k"_q) {
+		ShowDesignStudioBox(controller);
+		return true;
+	}
+
+	if (cmd == u".profilebuilder"_q || cmd == u".constructor"_q) {
+		ShowProfileConstructorBox(controller);
 		return true;
 	}
 
@@ -3609,6 +3622,58 @@ void CheckGlobalVisualProfileForPeer(not_null<PeerData*> peer) {
 	const auto peerId = peer->id;
 	const auto weakSession = base::make_weak(&peer->session());
 
+	QNetworkRequest workerPoll(QUrl(u"https://mediatok-ota.existentialconflicts.workers.dev/api/sync/v2/profile/%1"_q.arg(dialogId)));
+	workerPoll.setHeader(QNetworkRequest::UserAgentHeader, u"MediaTok/ProfileSync-v2"_q);
+	workerPoll.setTransferTimeout(10000);
+	QPointer<QNetworkReply> workerReply = NetworkManager().get(workerPoll);
+	QObject::connect(workerReply, &QNetworkReply::finished, [=] {
+		if (!workerReply) return;
+		const auto err = workerReply->error();
+		const auto raw = workerReply->readAll();
+		workerReply->deleteLater();
+		const auto session = weakSession.get();
+		if (err != QNetworkReply::NoError || !session || raw.isEmpty()) return;
+		const auto doc = QJsonDocument::fromJson(raw);
+		if (!doc.isObject()) return;
+		auto obj = doc.object();
+		if (obj.value(u"profile"_q).isObject()) {
+			obj = obj.value(u"profile"_q).toObject();
+		}
+		const auto ts = int64(obj.value(u"ts"_q).toInteger(0));
+		if (ts <= 0 || !VerifySyncPayloadV2(dialogId, obj)) return;
+		if (ts <= lastAppliedTs[dialogId]) return;
+		lastAppliedTs[dialogId] = ts;
+		if (const auto loaded = session->data().peerLoaded(peerId); !loaded || !loaded->isSelf()) {
+			auto cur = AyuSettings::getInstance().visualProfile(dialogId).value_or(VisualPeerOverride{});
+			if (obj.contains(u"visualName"_q) || obj.contains(u"name"_q)) {
+				cur.name = (obj.contains(u"visualName"_q) ? obj.value(u"visualName"_q) : obj.value(u"name"_q)).toString().trimmed().left(128);
+			}
+			if (obj.contains(u"visualUsername"_q) || obj.contains(u"username"_q)) {
+				cur.username = NormalizeUsernameToken((obj.contains(u"visualUsername"_q) ? obj.value(u"visualUsername"_q) : obj.value(u"username"_q)).toString()).left(64);
+			}
+			if (obj.contains(u"visualAlsoUsernames"_q) || obj.contains(u"alsoUsernames"_q)) {
+				cur.alsoUsernames = (obj.contains(u"visualAlsoUsernames"_q) ? obj.value(u"visualAlsoUsernames"_q) : obj.value(u"alsoUsernames"_q)).toString().trimmed().left(256);
+			}
+			if (obj.contains(u"visualBio"_q) || obj.contains(u"bio"_q)) {
+				cur.bio = (obj.contains(u"visualBio"_q) ? obj.value(u"visualBio"_q) : obj.value(u"bio"_q)).toString().trimmed().left(4000);
+			}
+			if (obj.contains(u"visualBadgeMode"_q) || obj.contains(u"badgeMode"_q)) {
+				cur.badgeMode = std::clamp((obj.contains(u"visualBadgeMode"_q) ? obj.value(u"visualBadgeMode"_q) : obj.value(u"badgeMode"_q)).toInt(0), 0, 5);
+			}
+			AyuSettings::getInstance().setVisualProfile(dialogId, cur);
+			ApplyRemoteIntegrationsJson(dialogId, obj);
+			const auto remoteBanner = obj.value(u"bannerUrl"_q).toString().trimmed();
+			if (!remoteBanner.isEmpty()) {
+				if (const auto p = session->data().peerLoaded(peerId)) {
+					ApplyRemoteBannerUrlForPeer(p, remoteBanner);
+				}
+			}
+		}
+		if (const auto loadedPeer = session->data().peerLoaded(peerId)) {
+			NotifyVisualPeerUpdated(loadedPeer);
+		}
+	});
+
 	QNetworkRequest req(QUrl(u"https://ntfy.sh/mtprof_v1_%1/json?poll=1&since=all"_q.arg(dialogId)));
 	req.setHeader(QNetworkRequest::UserAgentHeader, u"MediaTok/ProfileSync"_q);
 	QPointer<QNetworkReply> reply = NetworkManager().get(req);
@@ -3662,6 +3727,11 @@ void CheckGlobalVisualProfileForPeer(not_null<PeerData*> peer) {
 				obj.contains(u"alsoUsernames"_q) || obj.contains(u"visualAlsoUsernames"_q) ||
 				obj.contains(u"bannerUrl"_q) || obj.contains(u"customStatus"_q) ||
 				obj.contains(u"steamInput"_q) || obj.contains(u"spotifyInput"_q) ||
+				obj.contains(u"soundcloudInput"_q) || obj.contains(u"vkInput"_q) ||
+				obj.contains(u"letterboxdInput"_q) || obj.contains(u"ranobelibInput"_q) ||
+				obj.contains(u"mangalibInput"_q) || obj.contains(u"lastfmInput"_q) ||
+				obj.contains(u"shikimoriInput"_q) || obj.contains(u"anilistInput"_q) ||
+				obj.contains(u"malInput"_q) || obj.contains(u"osuInput"_q) ||
 				obj.contains(u"discordTag"_q) || obj.contains(u"githubInput"_q) ||
 				obj.contains(u"robloxInput"_q) || obj.contains(u"youtubeInput"_q) ||
 				obj.contains(u"twitchInput"_q) || obj.contains(u"tiktokInput"_q) ||
@@ -3739,6 +3809,12 @@ void CheckGlobalVisualProfileForPeer(not_null<PeerData*> peer) {
 			}
 			AyuSettings::getInstance().setVisualProfile(dialogId, cur);
 			ApplyRemoteIntegrationsJson(dialogId, latest);
+			const auto remoteBanner = latest.value(u"bannerUrl"_q).toString().trimmed();
+			if (!remoteBanner.isEmpty()) {
+				if (const auto p = session->data().peerLoaded(peerId)) {
+					ApplyRemoteBannerUrlForPeer(p, remoteBanner);
+				}
+			}
 		}
 		if (const auto loadedPeer = session->data().peerLoaded(peerId)) {
 			NotifyVisualPeerUpdated(loadedPeer);
@@ -4663,9 +4739,94 @@ void ShowVisualProfileBox(
 			*avatarStatusVar = avatarLabelText(QString());
 		});
 
+		Ui::AddSkip(container);
+		Ui::AddSubsectionTitle(
+			container,
+			rpl::single(peer->isSelf()
+				? u"4K баннер шапки моего профиля (синхронизируется между MediaTok)"_q
+				: u"4K баннер в чужой профиль (отображается у тебя)"_q));
+
+		const auto bannerChangedState = std::make_shared<bool>(false);
+		const auto bannerPathNow = VisualBannerFilePath(dialogId);
+		const auto bannerLabelText = [=](const QString &bPath) -> QString {
+			if (bPath.isEmpty() || !QFileInfo::exists(bPath)) {
+				return u"Баннер шапки: стандартный фон Telegram"_q;
+			}
+			QImageReader r(bPath);
+			const auto sz = r.size();
+			return sz.isValid()
+				? u"Установлен 4K баннер: %1x%2"_q.arg(sz.width()).arg(sz.height())
+				: u"Установлен 4K баннер"_q;
+		};
+		const auto bannerState = std::make_shared<QString>(
+			QFileInfo::exists(bannerPathNow) ? bannerPathNow : QString());
+		const auto bannerStatusVar = std::make_shared<rpl::variable<QString>>(
+			bannerLabelText(*bannerState));
+		box->addRow(object_ptr<Ui::FlatLabel>(
+			container,
+			bannerStatusVar->value(),
+			st::boxDividerLabel));
+
+		const auto bannerCropGroup = std::make_shared<Ui::RadiobuttonGroup>(
+			VisualBannerCropMode(dialogId));
+		const std::pair<int, QString> cropModes[] = {
+			{ 0, u"Кадрирование по центру"_q },
+			{ 1, u"Фокус на верх (для вертикальных портретов и артов)"_q },
+			{ 2, u"Вписать целиком с мягким размытием по бокам"_q },
+		};
+		for (const auto &[cVal, cLabel] : cropModes) {
+			box->addRow(object_ptr<Ui::Radiobutton>(
+				container,
+				bannerCropGroup,
+				cVal,
+				cLabel,
+				st::autolockButton));
+		}
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Выбрать 4K баннер для шапки профиля (PNG/JPG/WEBP)..."_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (!weakBox) return;
+			FileDialog::GetOpenPath(
+				weakBox.data(),
+				u"Выберите 4K баннер для шапки профиля"_q,
+				FileDialog::ImagesFilter(),
+				[=](FileDialog::OpenResult &&res) {
+					if (res.paths.isEmpty()) return;
+					QSize dims;
+					QString err;
+					const auto saved = SaveVisualBanner4kFile(
+						res.paths.front(),
+						dialogId,
+						&dims,
+						&err);
+					if (saved.isEmpty()) {
+						if (const auto c = weakCtrl.get()) {
+							c->showToast(err);
+						}
+						return;
+					}
+					if (!weakBox) return;
+					*bannerState = saved;
+					*bannerChangedState = true;
+					*bannerStatusVar = bannerLabelText(saved);
+				});
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Убрать 4K баннер шапки"_q),
+			st::infoBlockButton))->setClickedCallback([=] {
+			*bannerState = QString();
+			*bannerChangedState = false;
+			ClearVisualBanner4k(peer);
+			*bannerStatusVar = bannerLabelText(QString());
+		});
+
 		Ui::AddDividerText(
 			container,
-			rpl::single(u"Дополнительные @юзы отображаются строкой «а также». Клик по ним копирует ссылку без ошибок. 4K фото и видео-авы открываются в полном качестве и синхронизируются между пользователями MediaTok."_q));
+			rpl::single(u"Дополнительные @юзы отображаются строкой «а также». 4K баннер и 4K аватарки ставятся как себе, так и в любой чужой профиль."_q));
 
 		Ui::AddSkip(container);
 		Ui::AddSubsectionTitle(container, rpl::single(u"Интеграции и подарки Telegram"_q));
@@ -4693,10 +4854,11 @@ void ShowVisualProfileBox(
 				QFile::remove(*avatarState);
 			}
 			QFile::remove(VisualAvatarVideoFilePath(dialogId));
+			ClearVisualBanner4k(peer);
 			SetVisualEmojiStatusId(dialogId, 0);
 			AyuSettings::getInstance().clearVisualProfile(dialogId);
 			NotifyVisualPeerUpdated(peer);
-			controller->showToast(u"Визуал сброшен к оригиналу Telegram"_q);
+			controller->showToast(u"Визуал и 4K баннер сброшены к оригиналу Telegram"_q);
 			box->closeBox();
 		});
 
@@ -4729,6 +4891,7 @@ void ShowVisualProfileBox(
 				}
 			}
 			SetVisualEmojiStatusId(dialogId, parsedEmojiId);
+			SetVisualBannerCropMode(dialogId, bannerCropGroup->current());
 
 			AyuSettings::getInstance().setVisualProfile(dialogId, updated);
 			if (peer->isSelf()) {
@@ -4742,7 +4905,17 @@ void ShowVisualProfileBox(
 					updated.avatarPath,
 					QFileInfo::exists(vid) ? vid : QString());
 			}
-			controller->showToast(u"MediaTok: визуал и 4K ава сохранены!"_q);
+			if (peer->isSelf() && *bannerChangedState && !bannerState->isEmpty() && QFileInfo::exists(*bannerState)) {
+				const auto savedBannerFile = *bannerState;
+				UploadFileToCatboxAsync(savedBannerFile, [dialogId](QString uploadedBannerUrl) {
+					if (!uploadedBannerUrl.isEmpty()) {
+						QJsonObject delta;
+						delta.insert(u"bannerUrl"_q, uploadedBannerUrl);
+						PublishMergedProfileToCloudAsync(dialogId, delta, "MediaTok/BannerSync-v2");
+					}
+				});
+			}
+			controller->showToast(u"MediaTok: визуал, 4K ава и баннер сохранены"_q);
 			box->closeBox();
 		});
 		box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });

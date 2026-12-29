@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/delete_messages_box.h"
 
+#include "ayu/features/mediatok/mediatok_features.h"
+
 #include "apiwrap.h"
 #include "base/unixtime.h"
 #include "core/application.h"
@@ -590,6 +592,9 @@ void DeleteMessagesBox::deleteAndClear() {
 	}
 	const auto ids = _ids;
 	invokeCallbackAndClose();
+	if (MediaTok::ScheduleDeleteWithUndoBar(session, ids, revoke)) {
+		return;
+	}
 	session->data().histories().deleteMessages(ids, revoke);
 	session->data().sendHistoryChangeNotifications();
 }

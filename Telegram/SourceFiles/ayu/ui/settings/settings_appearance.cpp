@@ -9,6 +9,7 @@
 #include "lang_auto.h"
 #include "ayu/ayu_settings.h"
 #include "ayu/ayu_ui_settings.h"
+#include "ayu/features/mediatok/mediatok_features.h"
 #include "ayu/ui/boxes/font_selector.h"
 #include "ayu/ui/components/avatar_corners_preview.h"
 #include "ayu/ui/components/icon_picker.h"
@@ -212,6 +213,29 @@ void BuildAppearance(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	});
 
 	const auto controller = builder.controller();
+	builder.addButton({
+		.id = u"mediatok/appearanceDesignLink"_q,
+		.title = rpl::single(u"Дизайн MediaTok (Liquid Glass, 4K обои, галочки, конструктор)"_q),
+		.icon = { &st::menuIconPalette },
+		.onClick = [=] {
+			if (controller) {
+				MediaTok::ShowDesignStudioBox(controller);
+			}
+		},
+	});
+
+	builder.addButton({
+		.id = u"mediatok/appearanceShowAllProfile"_q,
+		.title = rpl::single(u"Показать все кнопки и строки профиля (Стандарт)"_q),
+		.icon = { &st::menuIconProfile },
+		.onClick = [=] {
+			MediaTok::ResetAllProfileElementsVisible();
+			if (controller) {
+				controller->showToast(u"Все элементы и кнопки профиля показаны"_q);
+			}
+		},
+	});
+
 	builder.addButton({
 		.id = u"ayu/monoFont"_q,
 		.title = tr::ayu_MonospaceFont(),

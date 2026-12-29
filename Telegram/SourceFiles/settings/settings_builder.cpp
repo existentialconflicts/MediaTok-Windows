@@ -355,6 +355,7 @@ Ui::SettingsButton *SectionBuilder::addPremiumButton(PremiumButtonArgs &&args) {
 		.label = std::move(args.label),
 		.onClick = std::move(args.onClick),
 		.keywords = std::move(args.keywords),
+		.shown = std::move(args.shown),
 	});
 	if (result) {
 		AddPremiumStar(

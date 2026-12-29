@@ -15,6 +15,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_info_profile_top_bar.h"
 
+#include "ayu/features/mediatok/mediatok_features.h"
+
 namespace Info::Profile {
 
 void TopBar::setupMyProfileActions(
@@ -40,13 +42,17 @@ void TopBar::setupMyProfileActions(
 		return button;
 	};
 
-	add(
-		tr::lng_profile_set_photo_button(),
-		st::infoProfileTopBarActionSetPhoto
-	)->setClickedCallback(std::move(choosePhoto));
+	const bool isOwn = _peer->isSelf();
+	if (!MediaTok::IsProfileElementHidden(u"act_set_photo"_q, isOwn)) {
+		add(
+			tr::lng_profile_set_photo_button(),
+			st::infoProfileTopBarActionSetPhoto
+		)->setClickedCallback(std::move(choosePhoto));
+	}
 
 	const auto peer = _peer;
-	if (::Media::Stories::CanPostStory(peer)) {
+	if (::Media::Stories::CanPostStory(peer)
+		&& !MediaTok::IsProfileElementHidden(u"act_post_story"_q, isOwn)) {
 		const auto story = add(
 			tr::lng_story_add_button(),
 			st::infoProfileTopBarActionStory);
@@ -66,12 +72,14 @@ void TopBar::setupMyProfileActions(
 		setupStoryDrop(story, controller);
 	}
 
-	add(
-		tr::lng_profile_action_short_edit_info(),
-		st::infoProfileTopBarActionEditInfo
-	)->setClickedCallback([=] {
-		controller->showSettings(::Settings::InformationId());
-	});
+	if (!MediaTok::IsProfileElementHidden(u"act_edit_info"_q, isOwn)) {
+		add(
+			tr::lng_profile_action_short_edit_info(),
+			st::infoProfileTopBarActionEditInfo
+		)->setClickedCallback([=] {
+			controller->showSettings(::Settings::InformationId());
+		});
+	}
 
 	finalizeActions(buttons);
 }

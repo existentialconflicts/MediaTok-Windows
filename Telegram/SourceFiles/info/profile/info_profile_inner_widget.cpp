@@ -58,6 +58,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/features/mediatok/mediatok_features.h"
 
 
 namespace Info {
@@ -257,13 +258,14 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 			addSplit(Type::Photo);
 			addSplit(Type::Video);
 		};
+		const bool isOwnTabs = _peer->isSelf();
 		if (_savedMessages) {
 			tabs.push_back(MakeChatsTabDescriptor());
 		}
-		if (!_topic && !_savedMessages) {
+		if (!_topic && !_savedMessages && !MediaTok::IsProfileElementHidden(u"sec_stories"_q, isOwnTabs)) {
 			tabs.push_back(MakeStoriesTabDescriptor(tabsPeer));
 		}
-		if (!_topic && !_savedMessages && !_sublist) {
+		if (!_topic && !_savedMessages && !_sublist && !MediaTok::IsProfileElementHidden(u"sec_gifts"_q, isOwnTabs)) {
 			tabs.push_back(MakeGiftsTabDescriptor(_peer));
 		}
 		if ((_peer->isChat() || _peer->isMegagroup())
@@ -275,7 +277,7 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 				MembersInTabValue(_peer)));
 		}
 		addMediaTabs();
-		if (!_topic && !_savedMessages) {
+		if (!_topic && !_savedMessages && !MediaTok::IsProfileElementHidden(u"sec_saved_music"_q, isOwnTabs)) {
 			tabs.push_back(MakeSavedTabDescriptor(tabsPeer));
 		}
 		addTab(Storage::SharedMediaType::File);
@@ -286,11 +288,12 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		addTab(Storage::SharedMediaType::RoundVoiceFile);
 		addTab(Storage::SharedMediaType::GIF);
 		if (!_topic && !_sublist && !_savedMessages) {
-			if (const auto user = _peer->asUser()) {
+			if (const auto user = _peer->asUser(); user && !MediaTok::IsProfileElementHidden(u"sec_common_groups"_q, isOwnTabs)) {
 				tabs.push_back(MakeCommonGroupsTabDescriptor(user));
 			}
 			if ((_peer->asBot() || _peer->asBroadcast())
-				&& !AyuSettings::getInstance().hideSimilarChannels()) {
+				&& !AyuSettings::getInstance().hideSimilarChannels()
+				&& !MediaTok::IsProfileElementHidden(u"sec_similar_channels"_q, isOwnTabs)) {
 				tabs.push_back(MakeSimilarPeersTabDescriptor(_peer));
 			}
 		}

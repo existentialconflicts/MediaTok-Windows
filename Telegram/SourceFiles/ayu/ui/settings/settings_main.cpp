@@ -103,6 +103,21 @@ void BuildCategories(SectionBuilder &builder) {
 
 	builder.addSubsectionTitle(tr::ayu_CategoriesHeader());
 
+	const auto controller = builder.controller();
+	MediaTok::BindSectionCustomIcon(
+		builder.addButton({
+			.id = u"mediatok/designCategory"_q,
+			.title = rpl::single(u"Дизайн (Liquid Glass, 4K обои, галочки, конструктор)"_q),
+			.icon = { &st::menuIconPalette },
+			.onClick = [=] {
+				if (controller) {
+					MediaTok::ShowDesignStudioBox(controller);
+				}
+			},
+			.keywords = { u"дизайн"_q, u"liquid"_q, u"glass"_q, u"обои"_q, u"галочки"_q, u"конструктор"_q, u"шаблоны"_q },
+		}),
+		u"mediatok/designCategory"_q);
+
 	MediaTok::BindSectionCustomIcon(
 		builder.addSectionButton({
 			.title = rpl::single(u"MediaTok: AI, Видео, Войсмод"_q),

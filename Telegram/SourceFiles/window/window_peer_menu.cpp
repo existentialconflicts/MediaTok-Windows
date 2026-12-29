@@ -1990,9 +1990,12 @@ void Filler::fillContextMenuActions() {
 	if (_peer) {
 		const auto peer = _peer;
 		const auto controller = _controller;
-		_addAction(u"MediaTok: Визуал и 4K ава"_q, [=] {
+		_addAction(u"MediaTok: Визуал, 4K ава и баннер"_q, [=] {
 			MediaTok::ShowVisualProfileBox(controller, peer);
 		}, &st::menuIconEdit);
+		_addAction(u"MediaTok: Конструктор профиля и шаблоны"_q, [=] {
+			MediaTok::ShowProfileConstructorBox(controller);
+		}, &st::menuIconPalette);
 		_addAction(u"MediaTok: Нативный подарок / NFT в чат"_q, [=] {
 			MediaTok::ShowVisualGiftSenderBox(controller, peer);
 		}, &st::menuIconGiftPremium);
@@ -2063,9 +2066,12 @@ void Filler::fillHistoryActions() {
 	if (_peer) {
 		const auto peer = _peer;
 		const auto controller = _controller;
-		_addAction(u"MediaTok: Визуал и 4K ава"_q, [=] {
+		_addAction(u"MediaTok: Визуал, 4K ава и баннер"_q, [=] {
 			MediaTok::ShowVisualProfileBox(controller, peer);
 		}, &st::menuIconEdit);
+		_addAction(u"MediaTok: Конструктор профиля и шаблоны"_q, [=] {
+			MediaTok::ShowProfileConstructorBox(controller);
+		}, &st::menuIconPalette);
 		_addAction(u"MediaTok: Нативный подарок / NFT в чат"_q, [=] {
 			MediaTok::ShowVisualGiftSenderBox(controller, peer);
 		}, &st::menuIconGiftPremium);
@@ -2113,12 +2119,16 @@ void Filler::fillProfileActions() {
 	addToggleTopicClosed();
 	AyuUi::AddOpenChannelAction(_peer, _controller, _addAction);
 	AyuUi::AddShadowBanAction(_peer, _addAction);
+	AyuUi::AddDeleteOwnMessagesAction(_peer, _topic, _controller, _addAction);
 	if (_peer) {
 		const auto peer = _peer;
 		const auto controller = _controller;
-		_addAction(u"MediaTok: Визуал и 4K ава"_q, [=] {
+		_addAction(u"MediaTok: Визуал, 4K ава и баннер"_q, [=] {
 			MediaTok::ShowVisualProfileBox(controller, peer);
 		}, &st::menuIconEdit);
+		_addAction(u"MediaTok: Конструктор профиля и шаблоны"_q, [=] {
+			MediaTok::ShowProfileConstructorBox(controller);
+		}, &st::menuIconPalette);
 		_addAction(u"MediaTok: Нативный подарок / NFT в чат"_q, [=] {
 			MediaTok::ShowVisualGiftSenderBox(controller, peer);
 		}, &st::menuIconGiftPremium);

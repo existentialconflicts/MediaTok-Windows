@@ -54,6 +54,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
 
+#include "ayu/features/mediatok/mediatok_features.h"
+
 namespace Info::Stories {
 namespace {
 
@@ -322,9 +324,16 @@ void InnerWidget::createProfileTop() {
 
 	blocks.addSeparator();
 	// Layout insertion shows even wrappers whose initial toggle is off.
-	blocks.add(makeGiftsButton())->finishAnimating();
-	blocks.add(makeArchiveButton())->finishAnimating();
-	blocks.add(makeRecentButton())->finishAnimating();
+	const bool isOwnStories = _peer->isSelf();
+	if (!MediaTok::IsProfileElementHidden(u"sec_gifts"_q, isOwnStories)) {
+		blocks.add(makeGiftsButton())->finishAnimating();
+	}
+	if (!MediaTok::IsProfileElementHidden(u"sec_story_archive"_q, isOwnStories)) {
+		blocks.add(makeArchiveButton())->finishAnimating();
+	}
+	if (!MediaTok::IsProfileElementHidden(u"sec_stories"_q, isOwnStories)) {
+		blocks.add(makeRecentButton())->finishAnimating();
+	}
 	Ui::AddSkip(_top, skip);
 
 	finalizeTop(false);
@@ -585,7 +594,8 @@ void InnerWidget::showFinished() {
 
 void InnerWidget::finalizeTop(bool addAlbumsSkip) {
 	const auto addPossibleAlbums = !_addingToAlbumId
-		&& (_albumId.current() != Data::kStoriesAlbumIdArchive);
+		&& (_albumId.current() != Data::kStoriesAlbumIdArchive)
+		&& !MediaTok::IsProfileElementHidden(u"sec_story_albums"_q, _peer->isSelf());
 	if (addPossibleAlbums) {
 		if (addAlbumsSkip) {
 			Ui::AddSkip(_top);

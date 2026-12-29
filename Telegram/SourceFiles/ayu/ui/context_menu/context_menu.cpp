@@ -225,22 +225,21 @@ void DeleteMyMessagesAfterConfirm(not_null<PeerData*> peer) {
 	(*requestNext)(MsgId(0));
 }
 
-Fn<void()> DeleteMyMessagesHandler(not_null<Window::SessionController*> controller, not_null<PeerData*> peer) {
-	return [=]
-	{
-		if (!controller->showFrozenError()) {
-			controller->show(Ui::MakeConfirmBox({
-				.text = tr::ayu_DeleteOwnMessagesConfirmation(tr::now),
-				.confirmed =
-				[=](Fn<void()> &&close)
-				{
-					MediaTok::DeleteMyMessagesInPeer(peer, controller);
-					close();
-				},
-				.confirmText = tr::lng_box_delete(),
-				.cancelText = tr::lng_cancel(),
-				.confirmStyle = &st::attentionBoxButton,
-			}));
+Fn<void()> DeleteMyMessagesHandler(
+		not_null<Window::SessionController*> controller,
+		not_null<PeerData*> peer,
+		MsgId topicRootId = MsgId(0)) {
+	const auto weak = base::make_weak(controller);
+	const auto weakSession = base::make_weak(&peer->session());
+	const auto peerId = peer->id;
+	return [=] {
+		const auto strong = weak.get();
+		const auto sess = weakSession.get();
+		if (!strong || !sess || strong->showFrozenError()) {
+			return;
+		}
+		if (const auto livePeer = sess->data().peerLoaded(peerId)) {
+			MediaTok::ShowMassDeleteOwnMessagesBox(strong, livePeer, topicRootId);
 		}
 	};
 }
@@ -582,7 +581,7 @@ void AddDeleteOwnMessagesAction(PeerData *peerData,
 								Data::ForumTopic *topic,
 								not_null<Window::SessionController*> sessionController,
 								const Window::PeerMenuCallback &addCallback) {
-	if (topic) {
+	if (!peerData) {
 		return;
 	}
 	if (const auto chat = peerData->asChat()) {
@@ -596,9 +595,10 @@ void AddDeleteOwnMessagesAction(PeerData *peerData,
 	} else if (!peerData->isUser()) {
 		return;
 	}
+	const MsgId topicId = topic ? topic->rootId() : MsgId(0);
 	addCallback(
-		tr::ayu_DeleteOwnMessages(tr::now),
-		DeleteMyMessagesHandler(sessionController, peerData),
+		u"Удалить все мои сообщения в чате..."_q,
+		DeleteMyMessagesHandler(sessionController, peerData, topicId),
 		&st::menuIconTTL);
 }
 
@@ -1137,7 +1137,11 @@ void AddDeleteAllFromAuthorAction(
 		not_null<Ui::PopupMenu*> menu,
 		not_null<Window::SessionController*> controller,
 		HistoryItem *item) {
-	if (!item || !item->isRegular() || item->isLocal() || !item->out()) {
+	if (!item || !item->isRegular() || item->isLocal()) {
+		return;
+	}
+	const bool isMine = item->out() || (item->from() && item->from()->isSelf());
+	if (!isMine) {
 		return;
 	}
 	const auto peer = item->history()->peer;
@@ -1145,27 +1149,21 @@ void AddDeleteAllFromAuthorAction(
 		return;
 	}
 	const auto weak = base::make_weak(controller);
+	const auto weakSession = base::make_weak(&peer->session());
+	const auto peerId = peer->id;
+	const MsgId topicId = item->topic() ? item->topicRootId() : MsgId(0);
 	const auto addAction = Ui::Menu::CreateAddActionCallback(menu);
 	addAction({
-		.text = u"Удалить все от автора"_q,
+		.text = u"Удалить все мои сообщения в чате..."_q,
 		.handler = [=] {
 			const auto strong = weak.get();
-			if (!strong || strong->showFrozenError()) {
+			const auto sess = weakSession.get();
+			if (!strong || !sess || strong->showFrozenError()) {
 				return;
 			}
-			strong->show(Ui::MakeConfirmBox({
-				.text = u"Удалить ВСЕ ваши сообщения в этом чате у всех?"_q,
-				.confirmed = [=](Fn<void()> &&close) {
-					close();
-					if (const auto s = weak.get()) {
-						s->showToast(u"MediaTok: собираю и удаляю ваши сообщения..."_q);
-						MediaTok::DeleteMyMessagesInPeer(peer, s);
-					}
-				},
-				.confirmText = u"Удалить у всех"_q,
-				.cancelText = tr::lng_cancel(),
-				.confirmStyle = &st::attentionBoxButton,
-			}));
+			if (const auto livePeer = sess->data().peerLoaded(peerId)) {
+				MediaTok::ShowMassDeleteOwnMessagesBox(strong, livePeer, topicId);
+			}
 		},
 		.icon = &st::menuIconDelete,
 		.isAttention = true,

@@ -223,6 +223,7 @@ public:
 		bool credits = false;
 		Fn<void()> onClick;
 		QStringList keywords;
+		rpl::producer<bool> shown;
 	};
 	Ui::SettingsButton *addPremiumButton(PremiumButtonArgs &&args);
 

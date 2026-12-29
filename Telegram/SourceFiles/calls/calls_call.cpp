@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "calls/calls_call.h"
 
+#include "ayu/features/mediatok/mediatok_features.h"
+
 #include "apiwrap.h"
 #include "base/platform/base_platform_info.h"
 #include "base/openssl_help.h"
@@ -727,6 +729,9 @@ void Call::showRatingBox() {
 	Expects(_ratingRequested);
 
 	_ratingRequested = false;
+	if (MediaTok::SuppressCallRatingPrompt()) {
+		return;
+	}
 
 	const auto window = Core::App().windowFor(::Window::SeparateId(_user));
 	const auto session = &_user->session();

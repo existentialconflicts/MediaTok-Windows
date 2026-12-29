@@ -125,6 +125,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "ayu/ayu_settings.h"
 #include "ayu/features/mediatok/mediatok_features.h"
+#include "ayu/features/mediatok/mediatok_waves.h"
 #include "ayu/ui/boxes/edit_mark_box.h"
 #include "ayu/ui/utils/ayu_profile_values.h"
 #include "ayu/utils/telegram_helpers.h"
@@ -904,24 +905,6 @@ void DeleteContactNote(
 		}
 	}, notesLine.wrap->lifetime());
 
-	const auto subtextLabel = Ui::CreateChild<Ui::FlatLabel>(
-		notesLine.wrap->entity(),
-		tr::lng_info_notes_private(tr::now),
-		st::infoLabel);
-	subtextLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-
-	rpl::combine(
-		notesLine.wrap->entity()->widthValue(),
-		notesLine.subtext->geometryValue()
-	) | rpl::on_next([=, skip = st::lineWidth * 5](
-			int width,
-			const QRect &subtextGeometry) {
-		subtextLabel->moveToRight(
-			0,
-			subtextGeometry.y() + skip,
-			width);
-	}, subtextLabel->lifetime());
-
 	notesContainer->add(std::move(notesLine.wrap));
 
 	return result;
@@ -1438,6 +1421,9 @@ void AddRegistrationOrCreationButton(
 		return;
 	}
 
+	if (MediaTok::IsProfileElementHidden(u"row_reg_date"_q, peer->isSelf())) {
+		return;
+	}
 	const auto registrationDateButton = Ui::CreateChild<Ui::IconButton>(
 		idInfo.text->parentWidget(),
 		st::infoProfileLabeledButtonRegistrationDate);
@@ -1776,9 +1762,15 @@ BlockPart DetailsFiller::makeInfo() {
 				user->session().supportHelper().infoTextValue(user));
 		}
 
+		const bool isOwn = user->isSelf();
+		const bool hideQr = MediaTok::IsProfileElementHidden(u"top_qr"_q, isOwn);
+
+		auto phoneStream = MediaTok::IsProfileElementHidden(u"row_phone"_q, isOwn)
+			? (rpl::single(TextWithEntities()) | rpl::type_erased)
+			: PhoneWithSpoilerValue(user, PhoneOrHiddenValue(user));
 		const auto phoneLine = addInfoOneLine(
 			tr::lng_info_mobile_label(),
-			PhoneWithSpoilerValue(user, PhoneOrHiddenValue(user)),
+			std::move(phoneStream),
 			tr::lng_profile_copy_phone(tr::now),
 			st::infoProfileLabeledPadding,
 			st::popupMenuWithIcons);
@@ -1830,22 +1822,27 @@ BlockPart DetailsFiller::makeInfo() {
 			};
 			phoneLabel->setContextMenuHook(hook);
 		}
-		auto label = user->isBot()
-			? tr::lng_info_about_label()
-			: tr::lng_info_bio_label();
-		const auto about = addInfoLine(
-			std::move(label),
-			AboutWithAdvancedValue(user));
-		setupAboutContextMenu(about.text, AboutWithAdvancedValue(user));
-		SetupAboutPeerIdDrag(about.text, user);
+		if (!MediaTok::IsProfileElementHidden(u"row_bio"_q, isOwn)) {
+			auto label = user->isBot()
+				? tr::lng_info_about_label()
+				: tr::lng_info_bio_label();
+			const auto about = addInfoLine(
+				std::move(label),
+				AboutWithAdvancedValue(user));
+			setupAboutContextMenu(about.text, AboutWithAdvancedValue(user));
+			SetupAboutPeerIdDrag(about.text, user);
+		}
 
-		const auto usernameLine = addInfoOneLine(
-			UsernamesSubtext(_peer, tr::lng_info_username_label()),
-			UsernameValue(user, true) | rpl::map([=](TextWithEntities u) {
+		auto usernameStream = MediaTok::IsProfileElementHidden(u"row_username"_q, isOwn)
+			? (rpl::single(TextWithEntities()) | rpl::type_erased)
+			: (UsernameValue(user, true) | rpl::map([=](TextWithEntities u) {
 				return u.text.isEmpty()
 					? TextWithEntities()
 					: tr::link(u, UsernameUrl(user, u.text.mid(1)));
-			}),
+			}) | rpl::type_erased);
+		const auto usernameLine = addInfoOneLine(
+			UsernamesSubtext(_peer, tr::lng_info_username_label()),
+			std::move(usernameStream),
 			QString(),
 			st::infoProfileLabeledUsernamePadding);
 		const auto callback = UsernamesLinkCallback(
@@ -1870,71 +1867,79 @@ BlockPart DetailsFiller::makeInfo() {
 				user->session().createInternalLinkFull(username)));
 		}, usernameLine.text->lifetime());
 
-		const auto qrButton = Ui::CreateChild<Ui::IconButton>(
-			usernameLine.text->parentWidget(),
-			st::infoProfileLabeledButtonQr);
-		qrButton->setAccessibleName(tr::lng_group_invite_context_qr(tr::now));
-		const auto rightSkip = st::infoProfileLabeledButtonQrRightSkip;
-		const auto showQr = [=, show = controller->uiShow()] {
-			Ui::DefaultShowFillPeerQrBoxCallback(show, user);
-			return false;
-		};
-		if (user->isSelf()) {
-			const auto phoneQr = Ui::CreateChild<Ui::IconButton>(
-				phoneLine.text->parentWidget(),
+		if (!hideQr) {
+			const auto qrButton = Ui::CreateChild<Ui::IconButton>(
+				usernameLine.text->parentWidget(),
 				st::infoProfileLabeledButtonQr);
-			phoneQr->setAccessibleName(tr::lng_group_invite_context_qr(tr::now));
-			fitLabelToButton(phoneQr, phoneLine.text, rightSkip);
-			fitLabelToButton(phoneQr, phoneLine.subtext, rightSkip);
-			phoneQr->setClickedCallback(showQr);
-			UsernameValue(user, true) | rpl::on_next([=](
-					const TextWithEntities &username) {
-				const auto hasUsername = !username.text.isEmpty();
-				phoneQr->setVisible(!hasUsername);
-				qrButton->setVisible(hasUsername);
-			}, qrButton->lifetime());
-		} else {
-			UsernamesValue(_peer) | rpl::on_next([=](const auto &u) {
-				qrButton->setVisible(!u.empty());
-			}, qrButton->lifetime());
+			qrButton->setAccessibleName(tr::lng_group_invite_context_qr(tr::now));
+			const auto rightSkip = st::infoProfileLabeledButtonQrRightSkip;
+			const auto showQr = [=, show = controller->uiShow()] {
+				Ui::DefaultShowFillPeerQrBoxCallback(show, user);
+				return false;
+			};
+			if (user->isSelf()) {
+				const auto phoneQr = Ui::CreateChild<Ui::IconButton>(
+					phoneLine.text->parentWidget(),
+					st::infoProfileLabeledButtonQr);
+				phoneQr->setAccessibleName(tr::lng_group_invite_context_qr(tr::now));
+				fitLabelToButton(phoneQr, phoneLine.text, rightSkip);
+				fitLabelToButton(phoneQr, phoneLine.subtext, rightSkip);
+				phoneQr->setClickedCallback(showQr);
+				UsernameValue(user, true) | rpl::on_next([=](
+						const TextWithEntities &username) {
+					const auto hasUsername = !username.text.isEmpty();
+					phoneQr->setVisible(!hasUsername);
+					qrButton->setVisible(hasUsername);
+				}, qrButton->lifetime());
+			} else {
+				UsernamesValue(_peer) | rpl::on_next([=](const auto &u) {
+					qrButton->setVisible(!u.empty());
+				}, qrButton->lifetime());
+			}
+			fitLabelToButton(qrButton, usernameLine.text, rightSkip);
+			fitLabelToButton(qrButton, usernameLine.subtext, rightSkip);
+			qrButton->setClickedCallback(showQr);
 		}
-		fitLabelToButton(qrButton, usernameLine.text, rightSkip);
-		fitLabelToButton(qrButton, usernameLine.subtext, rightSkip);
-		qrButton->setClickedCallback(showQr);
 
 		if (!user->isBot()) {
-			tracker.track(result->add(
-				CreateBirthday(result, controller, user),
-				{},
-				style::al_justify));
-			tracker.track(result->add(
-				CreateWorkingHours(result, user), {}, style::al_justify));
-
-			tracker.track(result->add(
-				CreateNotes(result, controller, user), {}, style::al_justify));
-
-			auto locationText = user->session().changes().peerFlagsValue(
-				user,
-				Data::PeerUpdate::Flag::BusinessDetails
-			) | rpl::map([=] {
-				const auto &details = user->businessDetails();
-				if (!details.location) {
-					return TextWithEntities();
-				} else if (!details.location.point) {
-					return TextWithEntities{ details.location.address };
-				}
-				return tr::link(
-					TextUtilities::SingleLine(details.location.address),
-					LocationClickHandler::Url(*details.location.point));
-			});
-			addInfoOneLine(
-				tr::lng_info_location_label(),
-				std::move(locationText),
-				QString()
-			).text->setLinksTrusted();
+			if (!MediaTok::IsProfileElementHidden(u"row_birthday"_q, isOwn)) {
+				tracker.track(result->add(
+					CreateBirthday(result, controller, user),
+					{},
+					style::al_justify));
+			}
+			if (!MediaTok::IsProfileElementHidden(u"row_business_hours"_q, isOwn)) {
+				tracker.track(result->add(
+					CreateWorkingHours(result, user), {}, style::al_justify));
+			}
+			if (!MediaTok::IsProfileElementHidden(u"row_note"_q, isOwn)) {
+				tracker.track(result->add(
+					CreateNotes(result, controller, user), {}, style::al_justify));
+			}
+			if (!MediaTok::IsProfileElementHidden(u"row_business_location"_q, isOwn)) {
+				auto locationText = user->session().changes().peerFlagsValue(
+					user,
+					Data::PeerUpdate::Flag::BusinessDetails
+				) | rpl::map([=] {
+					const auto &details = user->businessDetails();
+					if (!details.location) {
+						return TextWithEntities();
+					} else if (!details.location.point) {
+						return TextWithEntities{ details.location.address };
+					}
+					return tr::link(
+						TextUtilities::SingleLine(details.location.address),
+						LocationClickHandler::Url(*details.location.point));
+				});
+				addInfoOneLine(
+					tr::lng_info_location_label(),
+					std::move(locationText),
+					QString()
+				).text->setLinksTrusted();
+			}
 		}
 
-		{
+		if (!MediaTok::IsProfileElementHidden(u"row_id_dc"_q, isOwn)) {
 			const auto dataCenter = getPeerDC(_peer);
 			const auto idLabel = dataCenter.isEmpty() ? u"ID"_q : dataCenter;
 
@@ -1960,6 +1965,59 @@ BlockPart DetailsFiller::makeInfo() {
 				return false;
 			});
 			AddRegistrationOrCreationButton(controller, _peer, idInfo, fitLabelToButton);
+		}
+
+		if (!user->isBot() && !MediaTok::IsProfileElementHidden(u"row_integrations"_q, isOwn)) {
+			const auto intStream = user->session().changes().peerFlagsValue(
+				user,
+				Data::PeerUpdate::Flag::FullInfo
+			) | rpl::map([=] {
+				const auto merged = MediaTok::LoadMergedSyncProfilePayload(MediaTok::VisualDialogId(user));
+				struct IntPair { const char *key; const char *label; };
+				constexpr IntPair kDefs[] = {
+					{ "steamInput", "Steam" },
+					{ "spotifyInput", "Spotify" },
+					{ "soundcloudInput", "SoundCloud" },
+					{ "vkInput", "VK" },
+					{ "letterboxdInput", "Letterboxd" },
+					{ "ranobelibInput", "RanobeLib" },
+					{ "mangalibInput", "MangaLib" },
+					{ "lastfmInput", "Last.fm" },
+					{ "shikimoriInput", "Shikimori" },
+					{ "anilistInput", "AniList" },
+					{ "malInput", "MyAnimeList" },
+					{ "osuInput", "osu!" },
+					{ "discordTag", "Discord" },
+					{ "youtubeInput", "YouTube" },
+					{ "githubInput", "GitHub" },
+					{ "twitchInput", "Twitch" },
+					{ "tiktokInput", "TikTok" },
+					{ "robloxInput", "Roblox" },
+					{ "kickInput", "Kick" },
+				};
+				QStringList badges;
+				for (const auto &d : kDefs) {
+					auto raw = merged.value(QString::fromLatin1(d.key)).toString().trimmed();
+					if (raw.isEmpty()) continue;
+					if (raw.contains('|')) raw = raw.section('|', 0, 0).trimmed();
+					if (raw.startsWith(u"https://"_q, Qt::CaseInsensitive)) {
+						raw = raw.section('/', -1);
+					}
+					badges << u"%1: %2"_q.arg(QString::fromLatin1(d.label), raw.isEmpty() ? u"подключён"_q : raw.left(28));
+				}
+				if (badges.isEmpty()) {
+					return TextWithEntities();
+				}
+				return tr::link(badges.join(u"  |  "_q), u"internal:mediatok_integrations"_q);
+			});
+			auto intLine = addInfoLine(
+				rpl::single(u"Интеграции MediaTok"_q),
+				rpl::duplicate(intStream));
+			intLine.text->overrideLinkClickHandler([=](const QString &) {
+				if (const auto strong = weak.get()) {
+					MediaTok::ShowIntegrationsManagerBox(strong, user);
+				}
+			});
 		}
 	} else {
 		const auto topicRootId = _topic ? _topic->rootId() : 0;
@@ -3008,8 +3066,10 @@ void DetailsFiller::buildBlocks() {
 	Expects(!_topic || !_topic->creating());
 
 	if (const auto user = _sublist ? nullptr : _peer->asUser()) {
-		_blocks.add(makePersonalChannel(user));
-		_blocks.addSeparator();
+		if (!MediaTok::IsProfileElementHidden(u"row_personal_channel"_q, user->isSelf())) {
+			_blocks.add(makePersonalChannel(user));
+			_blocks.addSeparator();
+		}
 	}
 	if (Data::PeerLinkedCommunityId(_peer)) {
 		_blocks.add(makeCommunityLink(_peer));
@@ -3458,29 +3518,32 @@ void ActionsFiller::addJoinChannelAction(
 }
 
 void ActionsFiller::fillUserActions(not_null<UserData*> user) {
-	if (const auto controller = _controller->parentController()) {
-		const auto activeChat = controller->activeChatCurrent();
-		if (MediaTok::CanSearchUserMessagesInChat(activeChat, user)) {
-			const auto chatPeer = activeChat.peer();
-			if (user->isSelf()
-				|| (chatPeer && (chatPeer->isChat() || chatPeer->isMegagroup()))) {
-				const auto weak = base::make_weak(controller);
-				const auto title = user->isSelf()
-					? u"Мои сообщения в «%1»"_q.arg(chatPeer->name())
-					: u"Сообщения в «%1»"_q.arg(chatPeer->name());
-				AddActionButton(
-					_wrap,
-					rpl::single(title),
-					rpl::single(true),
-					[=] {
-						if (const auto strong = weak.get()) {
-							MediaTok::SearchUserMessagesInChat(
-								strong,
-								activeChat,
-								user);
-						}
-					},
-					&st::menuIconSearch);
+	const bool isOwn = user->isSelf();
+	if (!MediaTok::IsProfileElementHidden(u"bot_search_my_msgs"_q, isOwn)) {
+		if (const auto controller = _controller->parentController()) {
+			const auto activeChat = controller->activeChatCurrent();
+			if (MediaTok::CanSearchUserMessagesInChat(activeChat, user)) {
+				const auto chatPeer = activeChat.peer();
+				if (user->isSelf()
+					|| (chatPeer && (chatPeer->isChat() || chatPeer->isMegagroup()))) {
+					const auto weak = base::make_weak(controller);
+					const auto title = user->isSelf()
+						? u"Мои сообщения в «%1»"_q.arg(chatPeer->name())
+						: u"Сообщения в «%1»"_q.arg(chatPeer->name());
+					AddActionButton(
+						_wrap,
+						rpl::single(title),
+						rpl::single(true),
+						[=] {
+							if (const auto strong = weak.get()) {
+								MediaTok::SearchUserMessagesInChat(
+									strong,
+									activeChat,
+									user);
+							}
+						},
+						&st::menuIconSearch);
+				}
 			}
 		}
 	}
@@ -3492,49 +3555,62 @@ void ActionsFiller::fillUserActions(not_null<UserData*> user) {
 	if (user->isBot()) {
 		addInviteToGroupAction(user);
 	}
-	addShareContactAction(user);
+	if (!MediaTok::IsProfileElementHidden(u"bot_share_contact"_q, isOwn)) {
+		addShareContactAction(user);
+	}
 	if (!user->isSelf()) {
-		if (const auto controller = _controller->parentController()) {
-			const auto dialogId = getDialogIdFromPeer(user);
-			const auto noteRefresh = std::make_shared<rpl::event_stream<>>();
-			const auto weak = base::make_weak(controller);
-			auto noteLabel = noteRefresh->events_starting_with({}) | rpl::map([dialogId] {
-				const auto note = AyuSettings::getInstance().peerNote(dialogId);
-				if (note.isEmpty()) {
-					return u"Личная заметка MediaTok"_q;
-				}
-				return u"Заметка: %1"_q.arg(
-					note.size() > 24 ? note.left(24) + u"..."_q : note);
-			});
-			AddActionButton(
-				_wrap,
-				std::move(noteLabel),
-				rpl::single(true),
-				[=] {
-					const auto strong = weak.get();
-					if (!strong) {
-						return;
+		if (!MediaTok::IsProfileElementHidden(u"bot_mediatok_note"_q, isOwn)) {
+			if (const auto controller = _controller->parentController()) {
+				const auto dialogId = getDialogIdFromPeer(user);
+				const auto noteRefresh = std::make_shared<rpl::event_stream<>>();
+				const auto weak = base::make_weak(controller);
+				auto noteLabel = noteRefresh->events_starting_with({}) | rpl::map([dialogId] {
+					const auto note = AyuSettings::getInstance().peerNote(dialogId);
+					if (note.isEmpty()) {
+						return u"Личная заметка MediaTok"_q;
 					}
-					strong->show(Box<EditMarkBox>(
-						rpl::single(u"Личная заметка (%1)"_q.arg(user->name())),
-						AyuSettings::getInstance().peerNote(dialogId),
-						QString(),
-						[=](const QString &value) {
-							AyuSettings::getInstance().setPeerNote(dialogId, value);
-							noteRefresh->fire({});
-						}));
-				},
-				&st::menuIconEdit);
+					return u"Заметка: %1"_q.arg(
+						note.size() > 24 ? note.left(24) + u"..."_q : note);
+				});
+				AddActionButton(
+					_wrap,
+					std::move(noteLabel),
+					rpl::single(true),
+					[=] {
+						const auto strong = weak.get();
+						if (!strong) {
+							return;
+						}
+						strong->show(Box<EditMarkBox>(
+							rpl::single(u"Личная заметка (%1)"_q.arg(user->name())),
+							AyuSettings::getInstance().peerNote(dialogId),
+							QString(),
+							[=](const QString &value) {
+								AyuSettings::getInstance().setPeerNote(dialogId, value);
+								noteRefresh->fire({});
+							}));
+					},
+					&st::menuIconEdit);
+			}
 		}
-		addEditContactAction(user);
-		addDeleteContactAction(user);
+		if (!MediaTok::IsProfileElementHidden(u"bot_edit_contact"_q, isOwn)) {
+			addEditContactAction(user);
+		}
+		if (!MediaTok::IsProfileElementHidden(u"bot_delete_contact"_q, isOwn)) {
+			addDeleteContactAction(user);
+		}
 	}
 	if (CanReportBot(user)) {
 		addBotCommandActions(user);
-		_wrap->add(CreateSkipWidget(_wrap, st::infoBlockButtonSkip));
-		addReportAction();
+		if (!MediaTok::IsProfileElementHidden(u"bot_report"_q, isOwn)) {
+			_wrap->add(CreateSkipWidget(_wrap, st::infoBlockButtonSkip));
+			addReportAction();
+		}
 	}
-	if (!user->isSelf() && !user->isSupport() && !user->isVerifyCodes()) {
+	if (!user->isSelf()
+		&& !user->isSupport()
+		&& !user->isVerifyCodes()
+		&& !MediaTok::IsProfileElementHidden(u"bot_block_user"_q, isOwn)) {
 		addBlockAction(user);
 	}
 }

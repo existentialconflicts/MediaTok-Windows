@@ -924,7 +924,8 @@ void PaintRow(
 				p,
 				customRect,
 				isCheckmarkRead,
-				customColor);
+				customColor,
+				thread ? &thread->session() : nullptr);
 		if (!customPainted) {
 			sendStateIcon->paint(p, iconPos, context.width);
 		}
