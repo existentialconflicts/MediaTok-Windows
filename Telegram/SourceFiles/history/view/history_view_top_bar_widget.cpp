@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_chat_participants.h"
 #include "apiwrap.h"
+#include "ayu/features/mediatok/mediatok_features.h"
 #include "ayu/features/mediatok/mediatok_wave26_27.h"
 #include <QtGui/QLinearGradient>
 #include "base/call_delayed.h"
