@@ -2,8 +2,6 @@
 #pragma once
 
 #include "base/basic_types.h"
-#include "data/data_types.h"
-#include "dialogs/dialogs_key.h"
 
 #include <QtCore/QSize>
 #include <QtCore/QString>
@@ -11,11 +9,16 @@
 #include <QtGui/QImage>
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 class PeerData;
 class QPainter;
 class QRect;
+
+namespace Dialogs {
+class Key;
+} // namespace Dialogs
 
 namespace Ui {
 struct BubblePattern;
@@ -68,7 +71,7 @@ void ShowPersonalProfileColorsBox(
 void EnforceTopLockedOrder(
 	int64 accountUserId,
 	std::vector<Dialogs::Key> &data,
-	FilterId filterId,
+	int32 filterId,
 	bool isUserReorder);
 void ShowTopLockedChatsManagerBox(
 	not_null<Window::SessionController*> controller);

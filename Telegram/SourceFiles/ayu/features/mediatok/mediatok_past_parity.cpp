@@ -1512,7 +1512,7 @@ bool ToggleDialogTopLocked(int64 accountUserId, int64 dialogId) {
 void EnforceTopLockedOrder(
 		int64 accountUserId,
 		std::vector<Dialogs::Key> &data,
-		FilterId filterId,
+		int32 filterId,
 		bool isUserReorder) {
 	if (filterId != 0 || accountUserId == 0 || data.size() <= 1) {
 		return;
