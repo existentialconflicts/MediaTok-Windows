@@ -590,11 +590,11 @@ TopBar::TopBar(
 	setupUniqueBadgeTooltip();
 	setupButtons(controller, descriptor.source);
 	setupSwipeBack(controller);
-	auto chooseProfilePhoto = setupUserpicButton(controller);
+	_chooseProfilePhoto = setupUserpicButton(controller);
 	if (_hasActions && _source == Source::Stories) {
 		setupMyProfileActions(
 			controller,
-			std::move(chooseProfilePhoto));
+			_chooseProfilePhoto);
 	} else if (_hasActions) {
 		rpl::merge(
 			_peer->session().changes().peerFlagsValue(
@@ -688,24 +688,43 @@ TopBar::TopBar(
 	// Right-click or long-press (>550 ms) on empty TopBar area toggles temporary reveal of hidden profile elements & opens quick constructor menu
 	const auto weakCtrlForHeader = base::make_weak(controller);
 	const auto holdTimer = lifetime().make_state<QTimer>();
+	const auto holdStartPos = lifetime().make_state<QPoint>();
 	holdTimer->setSingleShot(true);
 	holdTimer->setInterval(550);
-	QObject::connect(holdTimer, &QTimer::timeout, this, [=] {
-		MediaTok::ToggleProfileButtonsTempReveal(weakCtrlForHeader.get());
-		if (_hasActions && _source == Source::Stories) {
-			setupMyProfileActions(controller, [=] {});
-		} else if (_hasActions) {
-			setupActions(controller);
+	const auto rebuildHeaderActions = [=](not_null<Window::SessionController*> c) {
+		if (!_hasActions) {
+			return;
 		}
+		if (_source == Source::Stories) {
+			setupMyProfileActions(c, _chooseProfilePhoto);
+		} else {
+			setupActions(c);
+		}
+	};
+	QObject::connect(holdTimer, &QTimer::timeout, this, [=] {
+		const auto c = weakCtrlForHeader.get();
+		if (!c) {
+			return;
+		}
+		MediaTok::ToggleProfileButtonsTempReveal(c);
+		rebuildHeaderActions(c);
 		updateLabelsPosition();
 		update();
 	});
 	base::install_event_filter(this, [=](not_null<QEvent*> e) {
 		if (e->type() == QEvent::MouseButtonPress) {
 			const auto me = static_cast<QMouseEvent*>(e.get());
-			if (me->button() == Qt::LeftButton) {
+			bool onChildButton = false;
+			for (QWidget *w = childAt(me->pos()); w && w != this; w = w->parentWidget()) {
+				if (qobject_cast<Ui::AbstractButton*>(w)) {
+					onChildButton = true;
+					break;
+				}
+			}
+			if (me->button() == Qt::LeftButton && !onChildButton) {
+				*holdStartPos = me->pos();
 				holdTimer->start();
-			} else if (me->button() == Qt::RightButton) {
+			} else if (me->button() == Qt::RightButton && !onChildButton) {
 				if (const auto c = weakCtrlForHeader.get()) {
 					_actionContextMenu = base::make_unique_q<Ui::PopupMenu>(
 						this,
@@ -715,12 +734,12 @@ TopBar::TopBar(
 							? u"Скрыть элементы по конструктору профиля"_q
 							: u"Временно показать скрытые кнопки шапки"_q,
 						[=] {
-							MediaTok::ToggleProfileButtonsTempReveal(weakCtrlForHeader.get());
-							if (_hasActions) {
-								setupActions(c);
+							if (const auto ctrlNow = weakCtrlForHeader.get()) {
+								MediaTok::ToggleProfileButtonsTempReveal(ctrlNow);
+								rebuildHeaderActions(ctrlNow);
+								updateLabelsPosition();
+								update();
 							}
-							updateLabelsPosition();
-							update();
 						},
 						&st::menuIconShowInChat);
 					_actionContextMenu->addAction(
@@ -741,6 +760,13 @@ TopBar::TopBar(
 						&st::menuIconPhoto);
 					_actionContextMenu->popup(me->globalPos());
 					return base::EventFilterResult::Cancel;
+				}
+			}
+		} else if (e->type() == QEvent::MouseMove) {
+			if (holdTimer->isActive()) {
+				const auto me = static_cast<QMouseEvent*>(e.get());
+				if ((me->pos() - *holdStartPos).manhattanLength() > 6) {
+					holdTimer->stop();
 				}
 			}
 		} else if (e->type() == QEvent::MouseButtonRelease || e->type() == QEvent::Leave) {

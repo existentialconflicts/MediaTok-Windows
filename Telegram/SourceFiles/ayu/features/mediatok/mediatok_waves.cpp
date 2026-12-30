@@ -1194,6 +1194,7 @@ void ShowAfkConfigBox(not_null<Window::SessionController*> controller) {
 }
 
 void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller, PeerData *peer) {
+	const auto weakCtrl = base::make_weak(controller);
 	const auto targetPeer = peer
 		? not_null<PeerData*>(peer)
 		: not_null<PeerData*>(controller->session().user());
@@ -1201,6 +1202,19 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 	const auto selfDid = VisualDialogId(controller->session().user());
 	const bool isOwn = (targetDid == selfDid);
 	CheckGlobal4kAvatarForPeer(targetPeer);
+
+	const auto lastNonEmptySegment = [](const QString &raw) -> QString {
+		auto s = raw.trimmed();
+		const int qIdx = s.indexOf('?');
+		if (qIdx >= 0) s = s.left(qIdx);
+		const int hIdx = s.indexOf('#');
+		if (hIdx >= 0) s = s.left(hIdx);
+		while (s.endsWith('/')) {
+			s.chop(1);
+		}
+		const auto parts = s.split('/', Qt::SkipEmptyParts);
+		return parts.isEmpty() ? QString() : parts.last().trimmed();
+	};
 
 	const auto sanitizeIntegrationUrl = [](const QString &raw, const QStringList &allowedDomains) -> QString {
 		const QUrl parsed(raw.trimmed());
@@ -1309,7 +1323,8 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://steamcommunity.com/id/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"spotifyInput"_q) {
 			const auto parts = val.split('|');
@@ -1325,105 +1340,128 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://www.youtube.com/%1"_q.arg(val.startsWith('@') ? val : (u"@"_q + val));
-			return { val, sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"robloxInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://www.roblox.com/users/%1/profile"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.section('/', -1) == u"profile"_q ? val.section('/', -2, -2) : val, sanitizeIntegrationUrl(cand, p.domains) };
+			auto trimmedVal = val;
+			while (trimmedVal.endsWith('/')) trimmedVal.chop(1);
+			const auto parts = trimmedVal.split('/', Qt::SkipEmptyParts);
+			const QString disp = (parts.size() >= 2 && parts.last().compare(u"profile"_q, Qt::CaseInsensitive) == 0)
+				? parts.at(parts.size() - 2)
+				: (parts.isEmpty() ? val : parts.last());
+			return { disp, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"twitchInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://www.twitch.tv/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val, sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"githubInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://github.com/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val, sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"tiktokInput"_q) {
 			const auto handle = val.startsWith('@') ? val : (u"@"_q + val);
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://www.tiktok.com/%1"_q.arg(handle);
-			return { val, sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"kickInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://kick.com/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val, sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"soundcloudInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://soundcloud.com/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"vkInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://vk.com/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"letterboxdInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://letterboxd.com/%1/"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.trimmed().split('/', Qt::SkipEmptyParts).last(), sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"ranobelibInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://ranobelib.me/ru/user/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"mangalibInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://mangalib.me/ru/user/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"lastfmInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://www.last.fm/user/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"shikimoriInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://shikimori.one/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"anilistInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://anilist.co/user/%1/"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.trimmed().split('/', Qt::SkipEmptyParts).last(), sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"malInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://myanimelist.net/profile/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		if (p.key == u"osuInput"_q) {
 			const auto cand = val.startsWith(u"https://"_q, Qt::CaseInsensitive)
 				? val
 				: u"https://osu.ppy.sh/users/%1"_q.arg(QString::fromLatin1(QUrl::toPercentEncoding(val)));
-			return { val.section('/', -1), sanitizeIntegrationUrl(cand, p.domains) };
+			const auto seg = lastNonEmptySegment(val);
+			return { seg.isEmpty() ? val : seg, sanitizeIntegrationUrl(cand, p.domains) };
 		}
 		return { val, QString() };
 	};
 
 	const auto openPlatformEditor = [=](const PlatformDef &p) {
+		const auto ctrlOuter = weakCtrl.get();
+		if (!ctrlOuter) return;
 		if (p.key == u"steamInput"_q) {
-			controller->show(Box([=](not_null<Ui::GenericBox*> sbox) {
+			ctrlOuter->show(Box([=](not_null<Ui::GenericBox*> sbox) {
 				sbox->setTitle(rpl::single(u"Подключить Steam"_q));
 				const auto allInt = LoadJsonFile(IntegrationsPath());
 				const auto curVal = allInt.value(QString::number(selfDid)).toObject().value(p.key).toString();
@@ -1436,7 +1474,9 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 					rpl::single(u"Войти через браузер в свой Steam ✓"_q),
 					st::infoProfileButton))->setClickedCallback([=] {
 					sbox->closeBox();
-					LaunchSteamOpenIdLogin(controller, selfDid);
+					if (const auto c = weakCtrl.get()) {
+						LaunchSteamOpenIdLogin(c, selfDid);
+					}
 				});
 				const auto field = sbox->addRow(object_ptr<Ui::InputField>(
 					sbox, st::defaultInputField, rpl::single(p.placeholder), curVal));
@@ -1448,7 +1488,9 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 					root.insert(QString::number(selfDid), peerObj);
 					SaveJsonFile(IntegrationsPath(), root);
 					PublishIntegrationToCloud(selfDid, peerObj);
-					controller->showToast(clean.isEmpty() ? u"Steam отключён"_q : u"Steam подключён и синхронизирован ✓"_q);
+					if (const auto c = weakCtrl.get()) {
+						c->showToast(clean.isEmpty() ? u"Steam отключён"_q : u"Steam подключён и синхронизирован ✓"_q);
+					}
 					sbox->closeBox();
 				});
 				if (!curVal.trimmed().isEmpty()) {
@@ -1459,7 +1501,9 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 						root.insert(QString::number(selfDid), peerObj);
 						SaveJsonFile(IntegrationsPath(), root);
 						PublishIntegrationToCloud(selfDid, peerObj);
-						controller->showToast(u"Steam отключён"_q);
+						if (const auto c = weakCtrl.get()) {
+							c->showToast(u"Steam отключён"_q);
+						}
 						sbox->closeBox();
 					});
 				} else {
@@ -1469,7 +1513,7 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 			return;
 		}
 
-		controller->show(Box([=](not_null<Ui::GenericBox*> pbox) {
+		ctrlOuter->show(Box([=](not_null<Ui::GenericBox*> pbox) {
 			pbox->setTitle(rpl::single(u"Подключить %1"_q.arg(p.title)));
 			const auto allInt = LoadJsonFile(IntegrationsPath());
 			const auto curVal = allInt.value(QString::number(selfDid)).toObject().value(p.key).toString();
@@ -1504,9 +1548,11 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 				root.insert(QString::number(selfDid), peerObj);
 				SaveJsonFile(IntegrationsPath(), root);
 				PublishIntegrationToCloud(selfDid, peerObj);
-				controller->showToast(clean.isEmpty()
-					? u"%1 отключён"_q.arg(p.title)
-					: u"%1 ✓ подключён и синхронизирован"_q.arg(p.title));
+				if (const auto c = weakCtrl.get()) {
+					c->showToast(clean.isEmpty()
+						? u"%1 отключён"_q.arg(p.title)
+						: u"%1 ✓ подключён и синхронизирован"_q.arg(p.title));
+				}
 				pbox->closeBox();
 			});
 			if (!curVal.trimmed().isEmpty()) {
@@ -1517,7 +1563,9 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 					root.insert(QString::number(selfDid), peerObj);
 					SaveJsonFile(IntegrationsPath(), root);
 					PublishIntegrationToCloud(selfDid, peerObj);
-					controller->showToast(u"%1 отключён"_q.arg(p.title));
+					if (const auto c = weakCtrl.get()) {
+						c->showToast(u"%1 отключён"_q.arg(p.title));
+					}
 					pbox->closeBox();
 				});
 			} else {
@@ -1566,7 +1614,9 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 						QDesktopServices::openUrl(QUrl(safeUrl));
 					} else if (auto *cb = QGuiApplication::clipboard()) {
 						cb->setText(disp);
-						controller->showToast(u"Скопировано: %1"_q.arg(disp));
+						if (const auto c = weakCtrl.get()) {
+							c->showToast(u"Скопировано: %1"_q.arg(disp));
+						}
 					}
 				});
 			}
@@ -1581,7 +1631,9 @@ void ShowIntegrationsManagerBox(not_null<Window::SessionController*> controller,
 				rpl::single(u"Настроить мои интеграции..."_q),
 				st::infoProfileButton))->setClickedCallback([=] {
 				box->closeBox();
-				ShowIntegrationsManagerBox(controller, controller->session().user());
+				if (const auto c = weakCtrl.get()) {
+					ShowIntegrationsManagerBox(c, c->session().user());
+				}
 			});
 		}
 		box->addButton(rpl::single(u"Закрыть"_q), [=] { box->closeBox(); });
@@ -2280,6 +2332,163 @@ bool VerifySyncPayloadV2(int64 dialogId, const QJsonObject &payload) {
 	return false;
 }
 
+QByteArray BuildSignedWorkerSyncV2Envelope(int64 dialogId, const QJsonObject &innerPayload) {
+	if (!dialogId) return {};
+	const auto keyId = QString::number(dialogId);
+	auto keysRoot = LoadJsonFile(SyncKeysPath());
+	QByteArray privRaw;
+	QByteArray pubRaw;
+	if (keysRoot.contains(keyId)) {
+		const auto kObj = keysRoot.value(keyId).toObject();
+		privRaw = QByteArray::fromBase64(kObj.value(u"priv"_q).toString().toLatin1());
+		pubRaw = QByteArray::fromBase64(kObj.value(u"pub"_q).toString().toLatin1());
+	}
+	if (privRaw.size() != 32 || pubRaw.size() != 32) {
+		QJsonObject dummy;
+		SignSyncPayloadV2(dialogId, dummy);
+		keysRoot = LoadJsonFile(SyncKeysPath());
+		const auto kObj = keysRoot.value(keyId).toObject();
+		privRaw = QByteArray::fromBase64(kObj.value(u"priv"_q).toString().toLatin1());
+		pubRaw = QByteArray::fromBase64(kObj.value(u"pub"_q).toString().toLatin1());
+	}
+	if (privRaw.size() != 32 || pubRaw.size() != 32) {
+		return {};
+	}
+	EVP_PKEY *pkey = EVP_PKEY_new_raw_private_key(
+		EVP_PKEY_ED25519,
+		nullptr,
+		reinterpret_cast<const unsigned char*>(privRaw.constData()),
+		32);
+	if (!pkey) {
+		return {};
+	}
+
+	QJsonObject cleanPayload = innerPayload;
+	cleanPayload.remove(u"sig_v2"_q);
+	cleanPayload.remove(u"pub_v2"_q);
+	const qint64 updatedAt = qint64(cleanPayload.value(u"ts"_q).toInteger(QDateTime::currentSecsSinceEpoch()));
+	const QByteArray payloadBytes = QJsonDocument(cleanPayload).toJson(QJsonDocument::Compact);
+	const QString payloadSha256 = QString::fromLatin1(
+		QCryptographicHash::hash(payloadBytes, QCryptographicHash::Sha256).toHex()).toLower();
+	const QByteArray signMaterial = u"mt-sync-v2-profile:%1:%2:%3"_q
+		.arg(dialogId)
+		.arg(updatedAt)
+		.arg(payloadSha256)
+		.toUtf8();
+
+	QString sigB64;
+	EVP_MD_CTX *mctx = EVP_MD_CTX_new();
+	if (mctx) {
+		size_t sigLen = 64;
+		QByteArray sigRaw(64, Qt::Uninitialized);
+		if (EVP_DigestSignInit(mctx, nullptr, nullptr, nullptr, pkey) == 1
+			&& EVP_DigestSign(
+				mctx,
+				reinterpret_cast<unsigned char*>(sigRaw.data()),
+				&sigLen,
+				reinterpret_cast<const unsigned char*>(signMaterial.constData()),
+				size_t(signMaterial.size())) == 1
+			&& sigLen == 64) {
+			sigB64 = QString::fromLatin1(sigRaw.toBase64());
+		}
+		EVP_MD_CTX_free(mctx);
+	}
+	EVP_PKEY_free(pkey);
+	if (sigB64.isEmpty()) {
+		return {};
+	}
+
+	QJsonObject envelope;
+	envelope.insert(u"dialogId"_q, keyId);
+	envelope.insert(u"updatedAt"_q, updatedAt);
+	envelope.insert(u"pub_v2"_q, QString::fromLatin1(pubRaw.toBase64()));
+	envelope.insert(u"sig_v2"_q, sigB64);
+	envelope.insert(u"payloadJson"_q, QString::fromUtf8(payloadBytes));
+	return QJsonDocument(envelope).toJson(QJsonDocument::Compact);
+}
+
+std::optional<QJsonObject> UnwrapVerifiedWorkerSyncV2Envelope(
+		int64 dialogId,
+		const QJsonObject &envelope) {
+	if (!dialogId) return std::nullopt;
+	if (envelope.contains(u"exists"_q) && !envelope.value(u"exists"_q).toBool(false)) {
+		return std::nullopt;
+	}
+	const auto keyId = QString::number(dialogId);
+	if (envelope.contains(u"dialogId"_q)
+		&& envelope.value(u"dialogId"_q).toString().trimmed() != keyId) {
+		return std::nullopt;
+	}
+	const qint64 updatedAt = qint64(envelope.value(u"updatedAt"_q).toInteger(0));
+	const auto pubB64 = envelope.value(u"pub_v2"_q).toString().trimmed();
+	const auto sigB64 = envelope.value(u"sig_v2"_q).toString().trimmed();
+	const auto payloadStr = envelope.value(u"payloadJson"_q).toString();
+	if (updatedAt <= 0 || pubB64.isEmpty() || sigB64.isEmpty() || payloadStr.isEmpty()) {
+		return std::nullopt;
+	}
+	const auto pubRaw = QByteArray::fromBase64(pubB64.toLatin1());
+	const auto sigRaw = QByteArray::fromBase64(sigB64.toLatin1());
+	if (pubRaw.size() != 32 || sigRaw.size() != 64) {
+		return std::nullopt;
+	}
+	const QByteArray payloadBytes = payloadStr.toUtf8();
+	const auto innerDoc = QJsonDocument::fromJson(payloadBytes);
+	if (!innerDoc.isObject()) {
+		return std::nullopt;
+	}
+	const QString payloadSha256 = QString::fromLatin1(
+		QCryptographicHash::hash(payloadBytes, QCryptographicHash::Sha256).toHex()).toLower();
+	const QByteArray signMaterial = u"mt-sync-v2-profile:%1:%2:%3"_q
+		.arg(dialogId)
+		.arg(updatedAt)
+		.arg(payloadSha256)
+		.toUtf8();
+
+	EVP_PKEY *pkey = EVP_PKEY_new_raw_public_key(
+		EVP_PKEY_ED25519,
+		nullptr,
+		reinterpret_cast<const unsigned char*>(pubRaw.constData()),
+		32);
+	if (!pkey) {
+		return std::nullopt;
+	}
+	EVP_MD_CTX *mctx = EVP_MD_CTX_new();
+	bool sigOk = false;
+	if (mctx) {
+		sigOk = (EVP_DigestVerifyInit(mctx, nullptr, nullptr, nullptr, pkey) == 1)
+			&& (EVP_DigestVerify(
+				mctx,
+				reinterpret_cast<const unsigned char*>(sigRaw.constData()),
+				64,
+				reinterpret_cast<const unsigned char*>(signMaterial.constData()),
+				size_t(signMaterial.size())) == 1);
+		EVP_MD_CTX_free(mctx);
+	}
+	EVP_PKEY_free(pkey);
+	if (!sigOk) {
+		return std::nullopt;
+	}
+
+	auto keysRoot = LoadJsonFile(SyncKeysPath());
+	auto tofuObj = keysRoot.value(u"tofu"_q).toObject();
+	auto trusted = tofuObj.value(keyId).toString().split(',', Qt::SkipEmptyParts);
+	if (!trusted.contains(pubB64)) {
+		if (trusted.size() >= 6) {
+			return std::nullopt;
+		}
+		trusted.append(pubB64);
+		tofuObj.insert(keyId, trusted.join(','));
+		keysRoot.insert(u"tofu"_q, tofuObj);
+		SaveJsonFile(SyncKeysPath(), keysRoot);
+	}
+
+	QJsonObject inner = innerDoc.object();
+	if (!inner.contains(u"ts"_q) || inner.value(u"ts"_q).toInteger(0) < updatedAt) {
+		inner.insert(u"ts"_q, updatedAt);
+	}
+	return inner;
+}
+
 void PublishMergedProfileToCloudAsync(
 		int64 dialogId,
 		const QJsonObject &localDelta,
@@ -2292,18 +2501,19 @@ void PublishMergedProfileToCloudAsync(
 			payload.insert(it.key(), it.value());
 		}
 		payload.insert(u"ts"_q, qint64(QDateTime::currentSecsSinceEpoch()));
+		const QByteArray workerEnvelope = BuildSignedWorkerSyncV2Envelope(dialogId, payload);
 		SignSyncPayloadV2(dialogId, payload);
 		SaveRemoteSyncProfileCache(dialogId, payload);
 
 		const auto jsonBytes = QJsonDocument(payload).toJson(QJsonDocument::Compact);
 
-		// Mirror to Cloudflare OTA/Sync Worker v2 for instant cross-platform iOS <-> Windows sync
-		{
+		// Mirror signed envelope to Cloudflare OTA/Sync Worker v2 for instant cross-platform iOS <-> Windows sync
+		if (!workerEnvelope.isEmpty()) {
 			QNetworkRequest workerReq(QUrl(u"https://mediatok-ota.existentialconflicts.workers.dev/api/sync/v2/profile/%1"_q.arg(dialogId)));
 			workerReq.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_q);
 			workerReq.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(userAgent));
 			workerReq.setTransferTimeout(12000);
-			QPointer<QNetworkReply> workerReply = WavesNet().put(workerReq, jsonBytes);
+			QPointer<QNetworkReply> workerReply = WavesNet().put(workerReq, workerEnvelope);
 			QObject::connect(workerReply, &QNetworkReply::finished, workerReply, &QObject::deleteLater);
 		}
 

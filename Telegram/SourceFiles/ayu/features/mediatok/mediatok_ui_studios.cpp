@@ -9,10 +9,12 @@
 #include "ayu/features/mediatok/mediatok_langs.h"
 #include "ayu/features/mediatok/mediatok_process.h"
 #include "ayu/features/mediatok/mediatok_voicemod.h"
+#include "ayu/features/mediatok/mediatok_wave26_27.h"
 #include "ayu/features/mediatok/mediatok_waves.h"
 #include "ayu/features/mediatok/mediatok_win_build.h"
 #include "ayu/utils/telegram_helpers.h"
 #include "base/call_delayed.h"
+#include "base/event_filter.h"
 #include "base/random.h"
 #include "base/unixtime.h"
 #include "base/weak_ptr.h"
@@ -109,6 +111,7 @@
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QColorDialog>
 #include <QtWidgets/QWidget>
 
 #include <algorithm>
@@ -465,6 +468,8 @@ struct SectionIconEntry {
 const std::vector<SectionIconEntry> &SectionIconCatalog() {
 	static const std::vector<SectionIconEntry> kCatalog = {
 		{ u"section/mediatok"_q, u"MediaTok: AI, Видео, Войсмод"_q },
+		{ u"mediatok/designCategory"_q, u"Дизайн"_q },
+		{ u"mediatok/designStudio"_q, u"Студия Дизайна MediaTok"_q },
 		{ u"section/ghost"_q, u"Режим призрака и скрытность"_q },
 		{ u"section/filters"_q, u"Фильтры"_q },
 		{ u"section/general"_q, u"Общие настройки"_q },
@@ -935,7 +940,7 @@ bool PaintCustomCheckmark(
 			auto created = activeSession->data().customEmojiManager().create(
 				docId,
 				[] { RepaintAllTopLevelWidgets(); },
-				Data::CustomEmojiSizeTag::Small);
+				Data::CustomEmojiSizeTag::Normal);
 			it = bucket->map.emplace(uint64(docId), std::move(created)).first;
 		}
 		if (!it->second) {
@@ -943,45 +948,31 @@ bool PaintCustomCheckmark(
 			return true;
 		}
 		const int side = std::clamp(std::min(rect.width(), rect.height()), 12, 16);
-		const auto framePx = std::max(
+		const int dpr = std::max(1, style::DevicePixelRatio());
+		const int framePx = std::max<int>(
 			1,
-			Data::FrameSizeFromTag(Data::CustomEmojiSizeTag::Small) / style::DevicePixelRatio());
+			int(Data::FrameSizeFromTag(Data::CustomEmojiSizeTag::Normal) / dpr));
 		const double sc = double(side) / double(framePx);
 		const double dx = rect.x() + (rect.width() - side) * 0.5;
 		const double dy = rect.y() + (rect.height() - side) * 0.5;
 
-		Painter *asPainter = dynamic_cast<Painter*>(&p);
-		if (asPainter) {
-			asPainter->save();
-			asPainter->translate(dx, dy);
-			asPainter->scale(sc, sc);
+		QImage scratch(side * dpr, side * dpr, QImage::Format_ARGB32_Premultiplied);
+		scratch.setDevicePixelRatio(dpr);
+		scratch.fill(Qt::transparent);
+		{
+			Painter sp(&scratch);
+			sp.scale(sc, sc);
 			Ui::Text::CustomEmoji::Context ctx{
 				.textColor = effectiveColor,
 				.now = crl::now(),
 				.paused = false,
 			};
-			it->second->paint(*asPainter, ctx);
-			asPainter->restore();
-		} else {
-			const int dpr = std::max(1, style::DevicePixelRatio());
-			QImage scratch(side * dpr, side * dpr, QImage::Format_ARGB32_Premultiplied);
-			scratch.setDevicePixelRatio(dpr);
-			scratch.fill(Qt::transparent);
-			{
-				Painter sp(&scratch);
-				sp.scale(sc, sc);
-				Ui::Text::CustomEmoji::Context ctx{
-					.textColor = effectiveColor,
-					.now = crl::now(),
-					.paused = false,
-				};
-				it->second->paint(sp, ctx);
-			}
-			p.save();
-			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-			p.drawImage(QPointF(dx, dy), scratch);
-			p.restore();
+			it->second->paint(sp, ctx);
 		}
+		p.save();
+		p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+		p.drawImage(QPointF(dx, dy), scratch);
+		p.restore();
 		return true;
 	}
 	return false;
@@ -1123,6 +1114,38 @@ void ShowCheckmarkStudioBox(not_null<Window::SessionController*> controller) {
 				applyColors(dC, rC);
 			});
 		}
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Выбрать цвет «Доставлено» в палитре..."_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			const auto cur = ParseHexColorString(weakDelivHex ? weakDelivHex->getLastText() : QString())
+				.value_or(st::windowSubTextFg->c);
+			const QColor picked = QColorDialog::getColor(
+				cur,
+				QApplication::activeWindow(),
+				u"Цвет «Доставлено»"_q);
+			if (picked.isValid()) {
+				const auto hex = picked.name(QColor::HexRgb).toUpper();
+				const auto r = weakReadHex ? weakReadHex->getLastText().trimmed() : CheckmarksCache().readHex;
+				applyColors(hex, r);
+			}
+		});
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Выбрать цвет «Прочитано» в палитре..."_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			const auto cur = ParseHexColorString(weakReadHex ? weakReadHex->getLastText() : QString())
+				.value_or(st::windowActiveTextFg->c);
+			const QColor picked = QColorDialog::getColor(
+				cur,
+				QApplication::activeWindow(),
+				u"Цвет «Прочитано»"_q);
+			if (picked.isValid()) {
+				const auto hex = picked.name(QColor::HexRgb).toUpper();
+				const auto d = weakDelivHex ? weakDelivHex->getLastText().trimmed() : CheckmarksCache().deliveredHex;
+				applyColors(d, hex);
+			}
+		});
 		container->add(object_ptr<Ui::SettingsButton>(
 			container,
 			rpl::single(u"Применить свои #HEX цвета из полей выше"_q),
@@ -2396,8 +2419,12 @@ int LiquidGlassStyleMode() {
 
 void SetLiquidGlassStyleMode(int mode) {
 	EnsureDesignStateLoaded();
-	DesignState().liquidGlassMode = std::clamp(mode, 0, 2);
+	const int clamped = std::clamp(mode, 0, 2);
+	DesignState().liquidGlassMode = clamped;
 	SaveDesignState();
+	if (IsLiquidGlassBarEnabled() != (clamped > 0)) {
+		SetLiquidGlassBarEnabled(clamped > 0);
+	}
 	RepaintAllTopLevelWidgets();
 }
 
@@ -2903,6 +2930,7 @@ struct BannersMetaState {
 	bool loaded = false;
 	std::map<int64, int> cropModes;
 	std::map<int64, QString> downloadingUrls;
+	std::set<int64> checkedRemoteIds;
 	std::map<int64, BannerCacheEntry> cache;
 };
 
@@ -2979,10 +3007,13 @@ bool HasVisualBanner4k(not_null<const PeerData*> peer) {
 	if (QFileInfo::exists(VisualBannerFilePath(did))) {
 		return true;
 	}
-	const auto merged = LoadMergedSyncProfilePayload(did);
-	const auto remoteUrl = merged.value(u"bannerUrl"_q).toString().trimmed();
-	if (IsAllowedBannerDownloadUrl(remoteUrl)) {
-		ApplyRemoteBannerUrlForPeer(const_cast<PeerData*>(peer.get()), remoteUrl);
+	auto &checked = BannersState().checkedRemoteIds;
+	if (checked.insert(did).second) {
+		const auto merged = LoadMergedSyncProfilePayload(did);
+		const auto remoteUrl = merged.value(u"bannerUrl"_q).toString().trimmed();
+		if (IsAllowedBannerDownloadUrl(remoteUrl)) {
+			ApplyRemoteBannerUrlForPeer(const_cast<PeerData*>(peer.get()), remoteUrl);
+		}
 	}
 	return false;
 }
@@ -3097,6 +3128,7 @@ QString SaveVisualBanner4kFile(
 		return {};
 	}
 	BannersState().cache.erase(dialogId);
+	BannersState().checkedRemoteIds.erase(dialogId);
 	RepaintAllTopLevelWidgets();
 	return dst;
 }
@@ -3105,6 +3137,7 @@ void ClearVisualBanner4k(not_null<PeerData*> peer) {
 	const int64 did = VisualDialogId(peer);
 	QFile::remove(VisualBannerFilePath(did));
 	BannersState().cache.erase(did);
+	BannersState().checkedRemoteIds.insert(did);
 	if (peer->isSelf()) {
 		QJsonObject delta;
 		delta.insert(u"bannerUrl"_q, QString());
@@ -4108,7 +4141,12 @@ void AttachMassDeleteFloatingPill(
 			p.fontMetrics().elidedText(subLine, Qt::ElideRight, textMaxW));
 	}, pill->lifetime());
 
-	host->installEventFilter(pill);
+	base::install_event_filter(pill, host, [=](not_null<QEvent*> e) {
+		if (e->type() == QEvent::Resize || e->type() == QEvent::Move) {
+			reposition();
+		}
+		return base::EventFilterResult::Continue;
+	});
 	QObject::connect(host, &QObject::destroyed, pill, [=] {
 		job->pillWidget = nullptr;
 	});
@@ -4139,6 +4177,11 @@ void StartMassDeleteJob(
 		bool oldestFirst,
 		MsgId topicRootId,
 		const QString &scopeLabel) {
+	static std::weak_ptr<ActiveMassDeleteJob> gRunningMassDelete;
+	if (const auto active = gRunningMassDelete.lock(); active && !active->cancelled) {
+		controller->showToast(u"Пакетное удаление уже выполняется — нажмите «Остановить» на плашке сверху"_q);
+		return;
+	}
 	const auto session = &peer->session();
 	const auto weakSession = base::make_weak(session);
 	const auto weakCtrl = base::make_weak(controller);
@@ -4147,6 +4190,7 @@ void StartMassDeleteJob(
 	const QString chatTitle = peer->name();
 
 	auto job = std::make_shared<ActiveMassDeleteJob>();
+	gRunningMassDelete = job;
 	job->phaseText = u"Сканирование истории чата..."_q;
 	AttachMassDeleteFloatingPill(controller, job, chatTitle);
 
@@ -4702,20 +4746,54 @@ bool ScheduleDeleteWithUndoBar(
 		return false;
 	}
 
-	struct UndoState {
-		bool cancelled = false;
-		bool executed = false;
+	struct UndoBatchItem {
+		FullMsgId id;
+		bool revoke = false;
+	};
+	struct ActiveUndoSession {
+		bool finished = false;
 		int remainingSec = 5;
+		std::vector<UndoBatchItem> items;
 		QPointer<Ui::RpWidget> bar;
 		QPointer<QTimer> timer;
+		Fn<void()> commitNow;
 	};
-	auto state = std::make_shared<UndoState>();
+	static std::unordered_map<Main::Session*, std::shared_ptr<ActiveUndoSession>> gActiveUndoBySession;
+
+	if (const auto it = gActiveUndoBySession.find(session.get());
+		it != gActiveUndoBySession.end() && it->second && !it->second->finished && it->second->bar) {
+		auto &active = it->second;
+		for (const auto &fullId : ids) {
+			const auto exists = std::any_of(
+				active->items.begin(),
+				active->items.end(),
+				[&](const UndoBatchItem &x) { return x.id == fullId; });
+			if (!exists) {
+				active->items.push_back({ fullId, revoke });
+			}
+		}
+		active->remainingSec = 5;
+		if (active->timer) {
+			active->timer->start();
+		}
+		active->bar->raise();
+		active->bar->update();
+		return true;
+	}
+
+	auto state = std::make_shared<ActiveUndoSession>();
+	for (const auto &fullId : ids) {
+		state->items.push_back({ fullId, revoke });
+	}
+	gActiveUndoBySession[session.get()] = state;
+
+	const auto rawSessionPtr = session.get();
 	const auto weakSession = base::make_weak(session);
 	const auto weakCtrl = base::make_weak(controller);
 
 	auto *bar = new Ui::RpWidget(host);
 	state->bar = bar;
-	const int barW = style::ConvertScale(390);
+	const int barW = style::ConvertScale(400);
 	const int barH = style::ConvertScale(46);
 
 	auto reposition = [=] {
@@ -4728,6 +4806,10 @@ bool ScheduleDeleteWithUndoBar(
 	};
 
 	auto closeBar = [=] {
+		if (const auto it = gActiveUndoBySession.find(rawSessionPtr);
+			it != gActiveUndoBySession.end() && it->second == state) {
+			gActiveUndoBySession.erase(it);
+		}
 		if (state->timer) {
 			state->timer->stop();
 			state->timer->deleteLater();
@@ -4741,16 +4823,48 @@ bool ScheduleDeleteWithUndoBar(
 	};
 
 	auto commitDeleteNow = [=] {
-		if (state->cancelled || state->executed) {
+		if (state->finished) {
 			return;
 		}
-		state->executed = true;
+		state->finished = true;
 		closeBar();
 		if (const auto s = weakSession.get()) {
-			s->data().histories().deleteMessages(ids, revoke);
+			MessageIdsList revokeIds;
+			MessageIdsList localIds;
+			for (const auto &entry : state->items) {
+				if (entry.revoke) {
+					revokeIds.push_back(entry.id);
+				} else {
+					localIds.push_back(entry.id);
+				}
+			}
+			if (!revokeIds.empty()) {
+				s->data().histories().deleteMessages(revokeIds, true);
+			}
+			if (!localIds.empty()) {
+				s->data().histories().deleteMessages(localIds, false);
+			}
 			s->data().sendHistoryChangeNotifications();
 		}
 	};
+	state->commitNow = commitDeleteNow;
+
+	session->lifetime().add([state] {
+		if (state && !state->finished && state->commitNow) {
+			state->commitNow();
+		}
+	});
+	QObject::connect(host, &QObject::destroyed, bar, [state] {
+		if (state && !state->finished && state->commitNow) {
+			state->commitNow();
+		}
+	});
+	base::install_event_filter(bar, host, [=](not_null<QEvent*> e) {
+		if (e->type() == QEvent::Resize || e->type() == QEvent::Move) {
+			reposition();
+		}
+		return base::EventFilterResult::Continue;
+	});
 
 	auto *undoBtn = Ui::CreateChild<Ui::RoundButton>(
 		bar,
@@ -4759,7 +4873,8 @@ bool ScheduleDeleteWithUndoBar(
 	undoBtn->setFullRadius(true);
 	undoBtn->show();
 	undoBtn->setClickedCallback([=] {
-		state->cancelled = true;
+		if (state->finished) return;
+		state->finished = true;
 		closeBar();
 		if (const auto c = weakCtrl.get()) {
 			c->showToast(u"Удаление отменено"_q);
@@ -4773,7 +4888,6 @@ bool ScheduleDeleteWithUndoBar(
 			sz.width());
 	}, bar->lifetime());
 
-	const int count = int(ids.size());
 	bar->paintRequest() | rpl::on_next([=] {
 		if (!state->bar) return;
 		QPainter p(state->bar.data());
@@ -4785,12 +4899,13 @@ bool ScheduleDeleteWithUndoBar(
 		p.setPen(QPen(st::windowSubTextFg->c, 1.0));
 		p.drawPath(path);
 
+		const int count = int(state->items.size());
 		const int textMaxW = std::max(60, r.width() - undoBtn->width() - style::ConvertScale(28));
 		p.setFont(st::semiboldFont);
 		p.setPen(st::windowFg->c);
-		const QString msg = (count == 1)
-			? u"Удаление сообщения через %1 сек..."_q.arg(state->remainingSec)
-			: u"Удаление %1 сообщ. через %2 сек..."_q.arg(count).arg(state->remainingSec);
+		const QString msg = (count <= 1)
+			? u"Удалено — отмена %1 сек..."_q.arg(state->remainingSec)
+			: u"Удалено (%1) — отмена %2 сек..."_q.arg(count).arg(state->remainingSec);
 		p.drawText(
 			QRect(style::ConvertScale(14), 0, textMaxW, r.height()),
 			Qt::AlignLeft | Qt::AlignVCenter,

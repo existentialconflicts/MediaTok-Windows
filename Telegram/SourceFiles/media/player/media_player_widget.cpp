@@ -464,9 +464,6 @@ void Widget::paintEvent(QPaintEvent *e) {
 	auto fill = e->rect().intersected(fullBar);
 	if (!fill.isEmpty()) {
 		if (MediaTok::LiquidGlassStyleMode() > 0 || MediaTok::IsLiquidGlassBarEnabled()) {
-			if (MediaTok::LiquidGlassStyleMode() == 0) {
-				MediaTok::SetLiquidGlassStyleMode(1);
-			}
 			p.save();
 			p.setClipRect(fill);
 			MediaTok::PaintLiquidGlassSurface(p, fullBar, st::mediaPlayerBg->c, true);

@@ -1803,7 +1803,7 @@ void ShowHelpBox(not_null<Window::SessionController*> controller) {
 		"• .mp3 <ссылка> — скачать аудио-треком MP3 (или реплаем из видео/кружка)\n"
 		"• .dl <ссылка> / .raw <текст> — скачать видео / отправить текст без скачивания\n\n"
 		"Приватность и очистка:\n"
-		"• .delme [N | 30m | 2h | 7d] — удалить свои сообщения в чате (все, N последних или за период)\n"
+		"• .delme / .deleteall / .clearmy — удалить все свои сообщения в чате (посекундно, со стопом и логом)\n"
 		"• .delmeall — удалить все свои сообщения во всех чатах\n"
 		"• .autodel <30s | 5m | 2h | off | status> — авто-удаление ВАШИХ новых сообщений у всех\n"
 		"• .wipe / .wipe all / .unwipe — тихий снос входящих в ЛС у обоих\n"
@@ -1830,7 +1830,7 @@ void ShowHelpBox(not_null<Window::SessionController*> controller) {
 		"• .wallets / .gram / .send / .cryptobot / .xrocket — Визуал + Рил кошельки Gram, CryptoBot @send и xRocket (1:1 чеки via @bot + TonAPI / Pay API)\n"
 		"• .pro / .godmode / .activate — MediaTok Pro, триал 72ч, выпуск и активация ключей MTPRO1 / mt-gift-pro://\n"
 		"• .finance / .p2p / .stars [N] / .xray — финансы, курсы TON/USDT, пересчёт Stars Fragment vs магазин и рентген платного поста\n"
-		"• .wishlist / .avatardate — вишлист подарков с копилкой в TON и дата аватарок до секунды + DC\n"
+		"• .wishlist — вишлист подарков с копилкой в TON\n"
 		"• .cropscreen / .blurpii / .smartdraft — авто-обрезка рамок скриншота, замазывание карт/реквизитов и деловые шаблоны\n"
 		"• .localai [tldr | запрос] / .localai! — локальный Ollama (127.0.0.1:11434) без облака\n"
 		"• .mindmap [тема] / .webtoon / .oled — генератор PNG+Markdown схем Mind-Map, непрерывная лента картинок и OLED-настройки\n"
@@ -2456,7 +2456,7 @@ bool HandleOutgoingText(
 		return true;
 	}
 
-	if (cmd == u".delme"_q) {
+	if (cmd == u".delme"_q || cmd == u".deleteall"_q || cmd == u".clearmy"_q) {
 		if (rest.isEmpty() || rest.compare(u"ui"_q, Qt::CaseInsensitive) == 0 || rest.compare(u"box"_q, Qt::CaseInsensitive) == 0) {
 			ShowMassDeleteOwnMessagesBox(controller, peer);
 			return true;
@@ -3635,14 +3635,24 @@ void CheckGlobalVisualProfileForPeer(not_null<PeerData*> peer) {
 		if (err != QNetworkReply::NoError || !session || raw.isEmpty()) return;
 		const auto doc = QJsonDocument::fromJson(raw);
 		if (!doc.isObject()) return;
-		auto obj = doc.object();
-		if (obj.value(u"profile"_q).isObject()) {
-			obj = obj.value(u"profile"_q).toObject();
+		const auto rootObj = doc.object();
+		std::optional<QJsonObject> verifiedObj = UnwrapVerifiedWorkerSyncV2Envelope(dialogId, rootObj);
+		if (!verifiedObj) {
+			auto fallbackObj = rootObj;
+			if (fallbackObj.value(u"profile"_q).isObject()) {
+				fallbackObj = fallbackObj.value(u"profile"_q).toObject();
+			}
+			if (int64(fallbackObj.value(u"ts"_q).toInteger(0)) > 0
+				&& VerifySyncPayloadV2(dialogId, fallbackObj)) {
+				verifiedObj = fallbackObj;
+			}
 		}
+		if (!verifiedObj) return;
+		const auto &obj = *verifiedObj;
 		const auto ts = int64(obj.value(u"ts"_q).toInteger(0));
-		if (ts <= 0 || !VerifySyncPayloadV2(dialogId, obj)) return;
-		if (ts <= lastAppliedTs[dialogId]) return;
+		if (ts <= 0 || ts <= lastAppliedTs[dialogId]) return;
 		lastAppliedTs[dialogId] = ts;
+		SaveRemoteSyncProfileCache(dialogId, obj);
 		if (const auto loaded = session->data().peerLoaded(peerId); !loaded || !loaded->isSelf()) {
 			auto cur = AyuSettings::getInstance().visualProfile(dialogId).value_or(VisualPeerOverride{});
 			if (obj.contains(u"visualName"_q) || obj.contains(u"name"_q)) {
@@ -4404,6 +4414,9 @@ void ShowVisualProfileBox(
 		not_null<Window::SessionController*> controller,
 		not_null<PeerData*> peer) {
 	const auto dialogId = VisualDialogId(peer);
+	const auto peerId = peer->id;
+	const bool isSelfPeer = peer->isSelf();
+	const auto weakSession = base::make_weak(&peer->session());
 	const auto existing = AyuSettings::getInstance().visualProfile(dialogId).value_or(VisualPeerOverride{});
 
 	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
@@ -4602,7 +4615,7 @@ void ShowVisualProfileBox(
 					const auto doc = c->session().data().document(docId);
 					const auto alt = (doc && doc->sticker() && !doc->sticker()->alt.isEmpty())
 						? doc->sticker()->alt
-						: u"✨"_q;
+						: u"#"_q;
 					const auto labelText = item.packTitle.isEmpty()
 						? u"%1  Custom Emoji (%2)"_q.arg(alt).arg(uint64(docId))
 						: u"%1  %2"_q.arg(alt, item.packTitle);
@@ -4742,7 +4755,7 @@ void ShowVisualProfileBox(
 		Ui::AddSkip(container);
 		Ui::AddSubsectionTitle(
 			container,
-			rpl::single(peer->isSelf()
+			rpl::single(isSelfPeer
 				? u"4K баннер шапки моего профиля (синхронизируется между MediaTok)"_q
 				: u"4K баннер в чужой профиль (отображается у тебя)"_q));
 
@@ -4820,7 +4833,11 @@ void ShowVisualProfileBox(
 			st::infoBlockButton))->setClickedCallback([=] {
 			*bannerState = QString();
 			*bannerChangedState = false;
-			ClearVisualBanner4k(peer);
+			if (const auto s = weakSession.get()) {
+				if (const auto p = s->data().peerLoaded(peerId)) {
+					ClearVisualBanner4k(p);
+				}
+			}
 			*bannerStatusVar = bannerLabelText(QString());
 		});
 
@@ -4832,19 +4849,29 @@ void ShowVisualProfileBox(
 		Ui::AddSubsectionTitle(container, rpl::single(u"Интеграции и подарки Telegram"_q));
 		container->add(object_ptr<Ui::SettingsButton>(
 			container,
-			rpl::single(peer->isSelf()
-				? u"Мои интеграции (Steam, Spotify, Discord, YouTube...)"_q
+			rpl::single(isSelfPeer
+				? u"Мои интеграции (Steam, Spotify, SoundCloud, VK, Letterboxd, RanobeLib...)"_q
 				: u"Открыть интеграции пользователя"_q),
 			st::infoProfileButton))->setClickedCallback([=] {
-			box->closeBox();
-			ShowIntegrationsManagerBox(controller, peer);
+			if (weakBox) weakBox->closeBox();
+			const auto c = weakCtrl.get();
+			const auto s = weakSession.get();
+			if (!c || !s) return;
+			if (const auto p = s->data().peerLoaded(peerId)) {
+				ShowIntegrationsManagerBox(c, p);
+			}
 		});
 		container->add(object_ptr<Ui::SettingsButton>(
 			container,
 			rpl::single(u"Отправить нативный подарок / NFT в этот чат (.gift)"_q),
 			st::infoProfileButton))->setClickedCallback([=] {
-			box->closeBox();
-			ShowVisualGiftSenderBox(controller, peer);
+			if (weakBox) weakBox->closeBox();
+			const auto c = weakCtrl.get();
+			const auto s = weakSession.get();
+			if (!c || !s) return;
+			if (const auto p = s->data().peerLoaded(peerId)) {
+				ShowVisualGiftSenderBox(c, p);
+			}
 		});
 
 		box->setFocusCallback([=] { nameField->setFocusFast(); });
@@ -4854,12 +4881,18 @@ void ShowVisualProfileBox(
 				QFile::remove(*avatarState);
 			}
 			QFile::remove(VisualAvatarVideoFilePath(dialogId));
-			ClearVisualBanner4k(peer);
 			SetVisualEmojiStatusId(dialogId, 0);
 			AyuSettings::getInstance().clearVisualProfile(dialogId);
-			NotifyVisualPeerUpdated(peer);
-			controller->showToast(u"Визуал и 4K баннер сброшены к оригиналу Telegram"_q);
-			box->closeBox();
+			if (const auto s = weakSession.get()) {
+				if (const auto p = s->data().peerLoaded(peerId)) {
+					ClearVisualBanner4k(p);
+					NotifyVisualPeerUpdated(p);
+				}
+			}
+			if (const auto c = weakCtrl.get()) {
+				c->showToast(u"Визуал и 4K баннер сброшены к оригиналу Telegram"_q);
+			}
+			if (weakBox) weakBox->closeBox();
 		});
 
 		box->addButton(tr::lng_settings_save(), [=] {
@@ -4894,18 +4927,22 @@ void ShowVisualProfileBox(
 			SetVisualBannerCropMode(dialogId, bannerCropGroup->current());
 
 			AyuSettings::getInstance().setVisualProfile(dialogId, updated);
-			if (peer->isSelf()) {
+			if (isSelfPeer) {
 				PublishGlobalVisualProfile(dialogId, updated);
 			}
-			NotifyVisualPeerUpdated(peer);
-			if (peer->isSelf() && *avatarChangedState && !updated.avatarPath.isEmpty()) {
+			if (const auto s = weakSession.get()) {
+				if (const auto p = s->data().peerLoaded(peerId)) {
+					NotifyVisualPeerUpdated(p);
+				}
+			}
+			if (isSelfPeer && *avatarChangedState && !updated.avatarPath.isEmpty()) {
 				const auto vid = VisualAvatarVideoFilePath(dialogId);
 				UploadVisualFilesGlobal(
 					dialogId,
 					updated.avatarPath,
 					QFileInfo::exists(vid) ? vid : QString());
 			}
-			if (peer->isSelf() && *bannerChangedState && !bannerState->isEmpty() && QFileInfo::exists(*bannerState)) {
+			if (isSelfPeer && *bannerChangedState && !bannerState->isEmpty() && QFileInfo::exists(*bannerState)) {
 				const auto savedBannerFile = *bannerState;
 				UploadFileToCatboxAsync(savedBannerFile, [dialogId](QString uploadedBannerUrl) {
 					if (!uploadedBannerUrl.isEmpty()) {
@@ -4915,10 +4952,12 @@ void ShowVisualProfileBox(
 					}
 				});
 			}
-			controller->showToast(u"MediaTok: визуал, 4K ава и баннер сохранены"_q);
-			box->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				c->showToast(u"MediaTok: визуал, 4K ава и баннер сохранены"_q);
+			}
+			if (weakBox) weakBox->closeBox();
 		});
-		box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+		box->addButton(tr::lng_cancel(), [=] { if (weakBox) weakBox->closeBox(); });
 	}));
 }
 

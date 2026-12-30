@@ -180,13 +180,13 @@ struct PresetEntry {
 [[nodiscard]] const std::vector<PresetEntry> &Presets() {
 	static const std::vector<PresetEntry> list = {
 		{
-			"Живой / Умер 💀",
+			"Живой / Умер",
 			{
-				{ u"lng_status_online"_q, u"живой 🟢"_q },
-				{ u"lng_status_recently"_q, u"умер 💀"_q },
-				{ u"lng_status_last_week"_q, u"сдох на неделе 💀"_q },
-				{ u"lng_status_last_month"_q, u"разлагается месяц 🪦"_q },
-				{ u"lng_status_offline"_q, u"давно в гробу ⚰️"_q },
+				{ u"lng_status_online"_q, u"живой"_q },
+				{ u"lng_status_recently"_q, u"умер"_q },
+				{ u"lng_status_last_week"_q, u"сдох на неделе"_q },
+				{ u"lng_status_last_month"_q, u"разлагается месяц"_q },
+				{ u"lng_status_offline"_q, u"давно в гробу"_q },
 				{ u"lng_status_lastseen_now"_q, u"только что дышал"_q },
 				{ u"lng_status_lastseen_today"_q, u"был живой сегодня в {time}"_q },
 				{ u"lng_status_lastseen_yesterday"_q, u"умер вчера в {time}"_q },
@@ -213,14 +213,14 @@ struct PresetEntry {
 				{ u"lng_menu_settings"_q, u"Крутилки"_q },
 				{ u"lng_menu_contacts"_q, u"Кенты"_q },
 				{ u"lng_menu_calls"_q, u"Звонилка"_q },
-				{ u"lng_deleted"_q, u"Призрак 👻"_q },
-				{ u"lng_status_bot"_q, u"железяка 🤖"_q },
+				{ u"lng_deleted"_q, u"Призрак"_q },
+				{ u"lng_status_bot"_q, u"железяка"_q },
 				{ u"lng_profile_block_user"_q, u"В бан"_q },
 				{ u"lng_profile_unblock_user"_q, u"Помиловать"_q },
 			}
 		},
 		{
-			"Киберпанк 2077 ⚡",
+			"Киберпанк 2077",
 			{
 				{ u"lng_status_online"_q, u"[ONLINE // ACTIVE]"_q },
 				{ u"lng_status_recently"_q, u"[OFFLINE // SIGNAL LOST]"_q },
@@ -243,7 +243,7 @@ struct PresetEntry {
 			}
 		},
 		{
-			"Царскій 👑",
+			"Царскій",
 			{
 				{ u"lng_status_online"_q, u"въ сѣти"_q },
 				{ u"lng_status_recently"_q, u"почивалъ намедни"_q },
@@ -262,21 +262,21 @@ struct PresetEntry {
 			}
 		},
 		{
-			"Кошачий / Мяу 🐾",
+			"Кошачий / Мяу",
 			{
-				{ u"lng_status_online"_q, u"мурлычет в сети 🐱"_q },
-				{ u"lng_status_recently"_q, u"спит на батарее 💤"_q },
+				{ u"lng_status_online"_q, u"мурлычет в сети"_q },
+				{ u"lng_status_recently"_q, u"спит на батарее"_q },
 				{ u"lng_status_last_week"_q, u"ушёл гулять по крышам"_q },
 				{ u"lng_status_offline"_q, u"убежал в которай"_q },
 				{ u"lng_typing"_q, u"тыгыдыкает по клаве"_q },
 				{ u"lng_send_action_record_audio"_q, u"мяукает в микро"_q },
-				{ u"lng_saved_messages"_q, u"Коробка 📦"_q },
+				{ u"lng_saved_messages"_q, u"Коробка"_q },
 				{ u"lng_message_ph"_q, u"Мяукнуть..."_q },
 				{ u"lng_send_button"_q, u"Мяу!"_q },
 				{ u"lng_context_delete_msg"_q, u"Закопать"_q },
 				{ u"lng_edited"_q, u"перемяукал"_q },
 				{ u"lng_menu_settings"_q, u"Когтеточка"_q },
-				{ u"lng_menu_contacts"_q, u"Котики 🐾"_q },
+				{ u"lng_menu_contacts"_q, u"Котики"_q },
 				{ u"lng_deleted"_q, u"Призрачный кот"_q },
 			}
 		},

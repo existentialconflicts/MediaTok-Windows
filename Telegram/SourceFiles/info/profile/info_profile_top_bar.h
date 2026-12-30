@@ -419,6 +419,7 @@ private:
 	std::optional<uint8> _localColorProfileIndex;
 	std::optional<DocumentId> _localPatternEmojiId;
 	std::shared_ptr<Data::EmojiStatusCollectible> _localCollectible;
+	Fn<void()> _chooseProfilePhoto;
 
 };
 

@@ -600,36 +600,34 @@ void DeliverNativeVisualCheckNow(
 	if (params.provider == CryptoWalletProvider::Gram) {
 		checkCode = u"check_"_q + RandomAlphaNum(12);
 		btnUrl = u"https://t.me/gram?start="_q + checkCode;
-		btnTitle = u"💎 Получить %1 %2"_q.arg(perClaimStr, asset);
+		btnTitle = u"Получить %1 %2"_q.arg(perClaimStr, asset);
 
-		appendPlain(u"💎 "_q);
 		appendBold(activations > 1
 			? u"Мульти-чек Gram на %1 %2"_q.arg(amountStr, asset)
 			: u"Чек Gram на %1 %2"_q.arg(amountStr, asset));
 		appendPlain(u" ($%1 / %2 ₽)\n"_q.arg(usdStr, rubStr));
 		if (activations > 1) {
-			appendPlain(u"\n👥 Активаций: "_q);
+			appendPlain(u"\nАктиваций: "_q);
 			appendCode(u"1/%1"_q.arg(activations));
 			appendPlain(u" (по %1 %2)"_q.arg(perClaimStr, asset));
 		} else {
-			appendPlain(u"\n🎟 Статус: "_q);
+			appendPlain(u"\nСтатус: "_q);
 			appendCode(u"1/1 активен"_q);
 		}
 	} else if (params.provider == CryptoWalletProvider::CryptoBot) {
 		checkCode = u"CQ"_q + RandomAlphaNum(10);
 		btnUrl = u"https://t.me/send?start="_q + checkCode;
-		btnTitle = u"🦋 Получить %1 %2 ($%3)"_q.arg(
+		btnTitle = u"Получить %1 %2 ($%3)"_q.arg(
 			perClaimStr,
 			asset,
 			QString::number(perClaimAmount * rate.usd, 'f', 2));
 
-		appendPlain(u"🦋 "_q);
 		appendBold(activations > 1
 			? u"Мульти-чек на %1 %2 ($%3)"_q.arg(amountStr, asset, usdStr)
 			: u"Чек на %1 %2 ($%3)"_q.arg(amountStr, asset, usdStr));
 		appendPlain(u"\n≈ %1 ₽"_q.arg(rubStr));
 		if (activations > 1) {
-			appendPlain(u"\n👥 Внутри чека: "_q);
+			appendPlain(u"\nВнутри чека: "_q);
 			appendBold(u"%1 активаций"_q.arg(activations));
 			appendPlain(u" по "_q);
 			appendCode(u"%1 %2"_q.arg(perClaimStr, asset));
@@ -637,23 +635,22 @@ void DeliverNativeVisualCheckNow(
 	} else {
 		checkCode = u"mc_"_q + RandomAlphaNum(12).toLower();
 		btnUrl = u"https://t.me/xrocket?start="_q + checkCode;
-		btnTitle = u"🚀 Активировать чек %1 %2"_q.arg(perClaimStr, asset);
+		btnTitle = u"Активировать чек %1 %2"_q.arg(perClaimStr, asset);
 
-		appendPlain(u"🚀 "_q);
 		appendBold(activations > 1
 			? u"Мульти-чек xRocket на %1 %2"_q.arg(amountStr, asset)
 			: u"Чек xRocket на %1 %2"_q.arg(amountStr, asset));
 		appendPlain(u" ($%1 / %2 ₽)\n"_q.arg(usdStr, rubStr));
-		appendPlain(u"📦 Доступно активаций: "_q);
+		appendPlain(u"Доступно активаций: "_q);
 		appendCode(u"1/%1"_q.arg(activations));
 	}
 
 	if (!params.comment.trimmed().isEmpty()) {
-		appendPlain(u"\n💬 "_q);
+		appendPlain(u"\nКомментарий: "_q);
 		appendPlain(params.comment.trimmed());
 	}
 	if (!params.password.trimmed().isEmpty()) {
-		appendPlain(u"\n🔒 Пароль чека: "_q);
+		appendPlain(u"\nПароль чека: "_q);
 		appendCode(params.password.trimmed());
 	}
 
@@ -1373,10 +1370,10 @@ void CreateAndSendRealApiCheck(
 				return;
 			}
 			if (const auto dest = ctrl->session().data().peerLoaded(targetPeerId)) {
-				QString outText = u"🦋 Чек CryptoBot на %1 %2\n%3"_q
+				QString outText = u"Чек CryptoBot на %1 %2\n%3"_q
 					.arg(FormatCryptoAmount(totalAmount, asset), asset, checkUrl);
 				if (!comment.trimmed().isEmpty()) {
-					outText += u"\n💬 "_q + comment.trimmed();
+					outText += u"\nКомментарий: "_q + comment.trimmed();
 				}
 				SendRealTextToPeer(dest, outText);
 				AppendWalletHistoryEntry(
@@ -1443,12 +1440,12 @@ void CreateAndSendRealApiCheck(
 				return;
 			}
 			if (const auto dest = ctrl->session().data().peerLoaded(targetPeerId)) {
-				QString outText = u"🚀 Чек xRocket на %1 %2 (%3 акт.)\n%4"_q
+				QString outText = u"Чек xRocket на %1 %2 (%3 акт.)\n%4"_q
 					.arg(FormatCryptoAmount(totalAmount, asset), asset)
 					.arg(usersNum)
 					.arg(link);
 				if (!comment.trimmed().isEmpty()) {
-					outText += u"\n💬 "_q + comment.trimmed();
+					outText += u"\nКомментарий: "_q + comment.trimmed();
 				}
 				SendRealTextToPeer(dest, outText);
 				AppendWalletHistoryEntry(

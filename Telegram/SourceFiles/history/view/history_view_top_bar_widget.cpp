@@ -581,9 +581,6 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 
 	const QRect barRect(0, 0, width(), st::topBarHeight);
 	if (MediaTok::LiquidGlassStyleMode() > 0 || MediaTok::IsLiquidGlassBarEnabled()) {
-		if (MediaTok::LiquidGlassStyleMode() == 0) {
-			MediaTok::SetLiquidGlassStyleMode(1);
-		}
 		MediaTok::PaintLiquidGlassSurface(p, barRect, st::topBarBg->c, true);
 	} else {
 		p.fillRect(barRect, st::topBarBg);

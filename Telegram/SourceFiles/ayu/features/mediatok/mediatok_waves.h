@@ -33,6 +33,10 @@ void SignSyncPayloadV2(int64 dialogId, QJsonObject &payload);
 
 [[nodiscard]] bool VerifySyncPayloadV2(int64 dialogId, const QJsonObject &payload);
 
+[[nodiscard]] QByteArray BuildSignedWorkerSyncV2Envelope(int64 dialogId, const QJsonObject &innerPayload);
+
+[[nodiscard]] std::optional<QJsonObject> UnwrapVerifiedWorkerSyncV2Envelope(int64 dialogId, const QJsonObject &envelope);
+
 void PublishMergedProfileToCloudAsync(
 	int64 dialogId,
 	const QJsonObject &localDelta,

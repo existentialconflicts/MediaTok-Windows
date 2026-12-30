@@ -421,11 +421,11 @@ void AddAyuGramActions(PeerData *peerData,
 				},
 				&st::menuIconBot);
 			addAction(
-				u"Дата загрузки аватарок (.avatardate)"_q,
+				u"Удалить мои сообщения в чате (.delme)"_q,
 				[=] {
-					MediaTok::ShowAvatarDatesBox(sessionController, peerData);
+					MediaTok::ShowMassDeleteOwnMessagesBox(sessionController, peerData);
 				},
-				&st::menuIconPhoto);
+				&st::menuIconDelete);
 			addAction(
 				u"Справка команд (.mt)"_q,
 				[=] {

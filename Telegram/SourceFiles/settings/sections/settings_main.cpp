@@ -147,6 +147,7 @@ private:
 	QString _idText;
 	object_ptr<Ui::FlatLabel> _username = { nullptr };
 	object_ptr<Ui::IconButton> _qrButton = { nullptr };
+	std::optional<bool> _lastHasBanner;
 
 };
 
@@ -271,8 +272,12 @@ Cover::Cover(
 
 void Cover::paintEvent(QPaintEvent *e) {
 	const bool hasBanner = MediaTok::HasVisualBanner4k(_user);
-	_name->setTextColorOverride(hasBanner ? std::make_optional(QColor(255, 255, 255)) : std::nullopt);
-	_id->setTextColorOverride(hasBanner ? std::make_optional(QColor(230, 234, 242)) : std::nullopt);
+	if (_lastHasBanner != hasBanner) {
+		_lastHasBanner = hasBanner;
+		_name->setTextColorOverride(hasBanner ? std::make_optional(QColor(255, 255, 255)) : std::nullopt);
+		_id->setTextColorOverride(hasBanner ? std::make_optional(QColor(230, 234, 242)) : std::nullopt);
+		_username->setTextColorOverride(hasBanner ? std::make_optional(QColor(230, 234, 242)) : std::nullopt);
+	}
 	if (hasBanner) {
 		QPainter p(this);
 		const auto img = MediaTok::VisualBanner4kImage(_user, size());

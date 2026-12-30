@@ -393,7 +393,7 @@ void SetStreamModeEnabled(bool on) {
 	if (arr.size() < 2) return QString();
 	const auto prev = arr[arr.size() - 2].toString();
 	const auto cur = arr[arr.size() - 1].toString();
-	return u"⚠️ Смена @username (#3002): ранее @%1 → сейчас @%2 (записей: %3)"_q
+	return u"[Внимание] Смена @username (#3002): ранее @%1 → сейчас @%2 (записей: %3)"_q
 		.arg(prev, cur)
 		.arg(arr.size());
 }
@@ -487,8 +487,8 @@ void ShowSessionsAuditBox(not_null<Window::SessionController*> controller) {
 			}
 		}
 		const QString readyLine = (curAge >= 86400)
-			? u"✅ Текущая сессия старше 24ч (%1 ч) — сброс других устройств разблокирован."_q.arg(curAge / 3600)
-			: u"⏳ Сессии <24ч — до права сброса осталось ~%1 ч %2 мин."_q
+			? u"[OK] Текущая сессия старше 24ч (%1 ч) — сброс других устройств разблокирован."_q.arg(curAge / 3600)
+			: u"[Ожидание] Сессии <24ч — до права сброса осталось ~%1 ч %2 мин."_q
 				.arg(std::max<qint64>(0, 86400 - curAge) / 3600)
 				.arg((std::max<qint64>(0, 86400 - curAge) % 3600) / 60);
 		const QString body = u"%1\nСторонних сессий: %2 (Web/Desktop: %3)\n\n%4"_q
@@ -5746,6 +5746,11 @@ void SetLiquidGlassBarEnabled(bool enabled) {
 	auto cfg = LoadWave26Config();
 	cfg.insert(u"liquidGlassBar"_q, enabled);
 	SaveWave26Config(cfg);
+	if (enabled && LiquidGlassStyleMode() == 0) {
+		SetLiquidGlassStyleMode(1);
+	} else if (!enabled && LiquidGlassStyleMode() > 0) {
+		SetLiquidGlassStyleMode(0);
+	}
 }
 
 void ShowUiVisualTweaksBox(not_null<Window::SessionController*> controller) {
@@ -6179,16 +6184,6 @@ bool HandleWave26_27OutgoingText(
 		ShowFinanceHubBox(controller, peer);
 		return true;
 	}
-	if (cmd == u".avatardate"_q) {
-		PeerData *avTarget = peer;
-		if (message.action.replyTo.messageId) {
-			if (const auto rItem = session->data().message(message.action.replyTo.messageId)) {
-				avTarget = rItem->from();
-			}
-		}
-		ShowAvatarDatesBox(controller, avTarget);
-		return true;
-	}
 	if (cmd == u".cropscreen"_q) {
 		HistoryItem *rItem = message.action.replyTo.messageId
 			? session->data().message(message.action.replyTo.messageId)
@@ -6408,7 +6403,7 @@ bool HandleWave26_27OutgoingText(
 		}
 		QString diffText;
 		if (removed.isEmpty() && added.isEmpty() && leftWords == rightWords) {
-			diffText = u"✅ Тексты полностью идентичны."_q;
+			diffText = u"[OK] Тексты полностью идентичны."_q;
 		} else {
 			diffText = u"− Удалено (%1): %2\n\n+ Добавлено (%3): %4"_q.arg(
 				QString::number(removed.size()),
@@ -6462,7 +6457,7 @@ bool HandleWave26_27OutgoingText(
 		QStringList lines;
 		const auto curId = QString::number(getDialogIdFromPeer(peer));
 		if (obj.contains(curId)) {
-			lines << u"🚨 ТЕКУЩИЙ ЧАТ (ID %1) В ЧЁРНОМ СПИСКЕ:\nПричина: %2\n"_q.arg(curId, obj.value(curId).toString());
+			lines << u"[ВНИМАНИЕ] ТЕКУЩИЙ ЧАТ (ID %1) В ЧЁРНОМ СПИСКЕ:\nПричина: %2\n"_q.arg(curId, obj.value(curId).toString());
 		} else {
 			lines << u"Текущий чат ID %1: в локальном ЧС не числится.\n"_q.arg(curId);
 		}
@@ -6595,9 +6590,9 @@ bool HandleWave26_27OutgoingText(
 		} else {
 			for (const auto &it : addrs) {
 				const auto &a = it.second;
-				QString status = u"✅ Запомнен как эталон для защиты от подмены"_q;
+				QString status = u"[OK] Запомнен как эталон для защиты от подмены"_q;
 				if (!last.isEmpty() && last != a && a.left(4) == last.left(4) && a.right(4) == last.right(4)) {
-					status = u"🚨 ОПАСНО: похож на ваш прошлый адрес (%1…%2), но середина ПОДМЕНЕНА!"_q
+					status = u"[ОПАСНО] Похож на ваш прошлый адрес (%1…%2), но середина ПОДМЕНЕНА!"_q
 						.arg(last.left(6), last.right(6));
 				} else {
 					LastTrustedCryptoAddress() = a;

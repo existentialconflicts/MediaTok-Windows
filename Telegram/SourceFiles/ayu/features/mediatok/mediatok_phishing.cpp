@@ -758,13 +758,13 @@ void ShowPhishingInspectorBox(
 		auto buildReport = [=]() -> QString {
 			QString verdict;
 			if (state->score >= 55 || state->cfBlocked) {
-				verdict = u"🔴 ОПАСНО: Фишинг / Скам (риск %1/100)"_q.arg(state->score);
+				verdict = u"[ОПАСНО] Фишинг / Скам (риск %1/100)"_q.arg(state->score);
 			} else if (state->score >= 25) {
-				verdict = u"🟡 Подозрительно (риск %1/100)"_q.arg(state->score);
+				verdict = u"[ВНИМАНИЕ] Подозрительно (риск %1/100)"_q.arg(state->score);
 			} else if (state->isChecking) {
-				verdict = u"🛡️ Идёт проверка… (предварительно %1/100)"_q.arg(state->score);
+				verdict = u"[Проверка] Идёт анализ... (предварительно %1/100)"_q.arg(state->score);
 			} else {
-				verdict = u"🟢 Безопасно (риск %1/100)"_q.arg(state->score);
+				verdict = u"[ОК] Безопасно (риск %1/100)"_q.arg(state->score);
 			}
 			const QString host = PhishingExtractHost(state->finalUrl);
 			const QString httpsLabel = state->finalUrl.startsWith(u"https://"_q, Qt::CaseInsensitive)
