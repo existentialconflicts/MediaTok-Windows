@@ -718,7 +718,7 @@ TopBar::TopBar(
 			const auto me = static_cast<QMouseEvent*>(e.get());
 			bool onChildButton = false;
 			for (QWidget *w = childAt(me->pos()); w && w != this; w = w->parentWidget()) {
-				if (qobject_cast<Ui::AbstractButton*>(w)) {
+				if (dynamic_cast<Ui::AbstractButton*>(w)) {
 					onChildButton = true;
 					break;
 				}
