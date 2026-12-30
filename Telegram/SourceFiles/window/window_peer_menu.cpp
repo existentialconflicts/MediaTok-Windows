@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_updates.h"
 #include "apiwrap.h"
 #include "ayu/features/mediatok/mediatok_features.h"
+#include "ayu/features/mediatok/mediatok_past_parity.h"
 #include "ayu/features/mediatok/mediatok_wallets.h"
 #include "ayu/features/mediatok/mediatok_wave26_27.h"
 #include "ayu/features/mediatok/mediatok_waves.h"
@@ -606,6 +607,38 @@ void Filler::addTogglePin() {
 		(entry->isPinnedDialog(filterId)
 			? &st::menuIconUnpin
 			: &st::menuIconPin));
+	if (!filterId && _peer && !_topic && !_sublist && !entry->folder()) {
+		const int64 accId = int64(controller->session().userId().bare);
+		const int64 did = int64(getDialogIdFromPeer(_peer));
+		const bool locked = MediaTok::IsDialogTopLocked(accId, did);
+		if (entry->isPinnedDialog(filterId) || locked) {
+			const auto peerId = _peer->id;
+			const auto weakCtrl = base::make_weak(controller);
+			const auto weakSess = base::make_weak(&controller->session());
+			_addAction(
+				locked
+					? u"Снять фиксацию закрепа сверху"_q
+					: u"Зафиксировать закреп сверху"_q,
+				[=] {
+					const auto c = weakCtrl.get();
+					const auto s = weakSess.get();
+					if (!c || !s) return;
+					const bool nowLocked = MediaTok::ToggleDialogTopLocked(accId, did);
+					if (const auto livePeer = s->data().peerLoaded(peerId)) {
+						const auto h = s->data().history(livePeer);
+						if (nowLocked && !h->isPinnedDialog(FilterId())) {
+							TogglePinnedThread(c, h, nullptr);
+						} else {
+							s->data().setChatPinned(h, FilterId(), h->isPinnedDialog(FilterId()));
+						}
+					}
+					c->showToast(nowLocked
+						? u"Закреп зафиксирован сверху и не будет смещаться вниз"_q
+						: u"Фиксация закрепа сверху снята"_q);
+				},
+				locked ? &st::menuIconUnpin : &st::menuIconPin);
+		}
+	}
 }
 
 void Filler::addToggleMuteSubmenu(bool addSeparator) {
@@ -1990,33 +2023,55 @@ void Filler::fillContextMenuActions() {
 	if (_peer) {
 		const auto peer = _peer;
 		const auto controller = _controller;
-		_addAction(u"MediaTok: Визуал, 4K ава и баннер"_q, [=] {
-			MediaTok::ShowVisualProfileBox(controller, peer);
-		}, &st::menuIconEdit);
-		_addAction(u"MediaTok: Конструктор профиля и шаблоны"_q, [=] {
-			MediaTok::ShowProfileConstructorBox(controller);
-		}, &st::menuIconPalette);
-		_addAction(u"MediaTok: Нативный подарок / NFT в чат"_q, [=] {
-			MediaTok::ShowVisualGiftSenderBox(controller, peer);
-		}, &st::menuIconGiftPremium);
-		_addAction(peer->isSelf() ? u"MediaTok: Мои интеграции"_q : u"MediaTok: Интеграции профиля"_q, [=] {
-			MediaTok::ShowIntegrationsManagerBox(controller, peer);
-		}, &st::menuIconLink);
-		_addAction(peer->isSelf() ? u"MediaTok: Tonkeeper (1:1)"_q : u"Tonkeeper · Отправить TON"_q, [=] {
-			MediaTok::ShowTonkeeperWalletBox(controller, peer);
-		}, &st::menuIconMediaTokGram);
-		_addAction(peer->isSelf() ? u"MediaTok: Кошелёк Gram (Визуал + Рил)"_q : u"Отправить Gram (@gram)"_q, [=] {
-			MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::Gram);
-		}, &st::menuIconMediaTokGram);
-		_addAction(peer->isSelf() ? u"MediaTok: CryptoBot @send (Визуал + Рил)"_q : u"Отправить CryptoBot (@send)"_q, [=] {
-			MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::CryptoBot);
-		}, &st::menuIconMediaTokCryptoBot);
-		_addAction(peer->isSelf() ? u"MediaTok: xRocket @xrocket (Визуал + Рил)"_q : u"Отправить xRocket (@xrocket)"_q, [=] {
-			MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::XRocket);
-		}, &st::menuIconMediaTokXRocket);
-		_addAction(u"MediaTok: Waves 26–27 & Pro"_q, [=] {
-			MediaTok::ShowWave26_27HubBox(controller, peer);
-		}, &st::menuIconBot);
+		const auto emitMediaTokActions = [&](const PeerMenuCallback &cb) {
+			cb(u"MediaTok: Визуал, 4K ава и баннер"_q, [=] {
+				MediaTok::ShowVisualProfileBox(controller, peer);
+			}, &st::menuIconEdit);
+			cb(u"MediaTok: Discord-эффекты шапки, рамка, Duo и 2-й номер"_q, [=] {
+				MediaTok::ShowDiscordEffectsStudioBox(controller, peer);
+			}, &st::menuIconPalette);
+			cb(u"MediaTok: Chat Aesthetics Studio (4K обои и OKLCH)"_q, [=] {
+				MediaTok::ShowChatAestheticsStudioBox(controller, peer);
+			}, &st::menuIconPhoto);
+			cb(u"MediaTok: Конструктор профиля и шаблоны"_q, [=] {
+				MediaTok::ShowProfileConstructorBox(controller);
+			}, &st::menuIconProfile);
+			cb(u"MediaTok: Нативный подарок / NFT в чат"_q, [=] {
+				MediaTok::ShowVisualGiftSenderBox(controller, peer);
+			}, &st::menuIconGiftPremium);
+			cb(peer->isSelf() ? u"MediaTok: Мои интеграции"_q : u"MediaTok: Интеграции профиля"_q, [=] {
+				MediaTok::ShowIntegrationsManagerBox(controller, peer);
+			}, &st::menuIconLink);
+			if (!MediaTok::IsCryptoProfileActionsHidden()) {
+				cb(peer->isSelf() ? u"MediaTok: Tonkeeper (1:1)"_q : u"Tonkeeper · Отправить TON"_q, [=] {
+					MediaTok::ShowTonkeeperWalletBox(controller, peer);
+				}, &st::menuIconMediaTokGram);
+				cb(peer->isSelf() ? u"MediaTok: Кошелёк Gram (Визуал + Рил)"_q : u"Отправить Gram (@gram)"_q, [=] {
+					MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::Gram);
+				}, &st::menuIconMediaTokGram);
+				cb(peer->isSelf() ? u"MediaTok: CryptoBot @send (Визуал + Рил)"_q : u"Отправить CryptoBot (@send)"_q, [=] {
+					MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::CryptoBot);
+				}, &st::menuIconMediaTokCryptoBot);
+				cb(peer->isSelf() ? u"MediaTok: xRocket @xrocket (Визуал + Рил)"_q : u"Отправить xRocket (@xrocket)"_q, [=] {
+					MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::XRocket);
+				}, &st::menuIconMediaTokXRocket);
+			}
+			cb(u"MediaTok: Waves 26–27 & Pro"_q, [=] {
+				MediaTok::ShowWave26_27HubBox(controller, peer);
+			}, &st::menuIconBot);
+		};
+		if (MediaTok::IsCollapsedNftGiftsMenuEnabled()) {
+			_addAction(PeerMenuCallback::Args{
+				.text = u"MediaTok (Визуал, Обои, Подарки, Кошельки)"_q,
+				.handler = nullptr,
+				.icon = &st::menuIconPremium,
+				.fillSubmenu = [=](not_null<Ui::PopupMenu*> menu) {
+					emitMediaTokActions(Ui::Menu::CreateAddActionCallback(menu));
+				},
+			});
+		} else {
+			emitMediaTokActions(_addAction);
+		}
 	}
 	addDeleteChat();
 	addLeaveChat();
@@ -2066,33 +2121,55 @@ void Filler::fillHistoryActions() {
 	if (_peer) {
 		const auto peer = _peer;
 		const auto controller = _controller;
-		_addAction(u"MediaTok: Визуал, 4K ава и баннер"_q, [=] {
-			MediaTok::ShowVisualProfileBox(controller, peer);
-		}, &st::menuIconEdit);
-		_addAction(u"MediaTok: Конструктор профиля и шаблоны"_q, [=] {
-			MediaTok::ShowProfileConstructorBox(controller);
-		}, &st::menuIconPalette);
-		_addAction(u"MediaTok: Нативный подарок / NFT в чат"_q, [=] {
-			MediaTok::ShowVisualGiftSenderBox(controller, peer);
-		}, &st::menuIconGiftPremium);
-		_addAction(peer->isSelf() ? u"MediaTok: Мои интеграции"_q : u"MediaTok: Интеграции профиля"_q, [=] {
-			MediaTok::ShowIntegrationsManagerBox(controller, peer);
-		}, &st::menuIconLink);
-		_addAction(peer->isSelf() ? u"MediaTok: Tonkeeper (1:1)"_q : u"Tonkeeper · Отправить TON"_q, [=] {
-			MediaTok::ShowTonkeeperWalletBox(controller, peer);
-		}, &st::menuIconMediaTokGram);
-		_addAction(peer->isSelf() ? u"MediaTok: Кошелёк Gram (Визуал + Рил)"_q : u"Отправить Gram (@gram)"_q, [=] {
-			MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::Gram);
-		}, &st::menuIconMediaTokGram);
-		_addAction(peer->isSelf() ? u"MediaTok: CryptoBot @send (Визуал + Рил)"_q : u"Отправить CryptoBot (@send)"_q, [=] {
-			MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::CryptoBot);
-		}, &st::menuIconMediaTokCryptoBot);
-		_addAction(peer->isSelf() ? u"MediaTok: xRocket @xrocket (Визуал + Рил)"_q : u"Отправить xRocket (@xrocket)"_q, [=] {
-			MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::XRocket);
-		}, &st::menuIconMediaTokXRocket);
-		_addAction(u"MediaTok: Waves 26–27 & Pro"_q, [=] {
-			MediaTok::ShowWave26_27HubBox(controller, peer);
-		}, &st::menuIconBot);
+		const auto emitMediaTokActions = [&](const PeerMenuCallback &cb) {
+			cb(u"MediaTok: Визуал, 4K ава и баннер"_q, [=] {
+				MediaTok::ShowVisualProfileBox(controller, peer);
+			}, &st::menuIconEdit);
+			cb(u"MediaTok: Discord-эффекты шапки, рамка, Duo и 2-й номер"_q, [=] {
+				MediaTok::ShowDiscordEffectsStudioBox(controller, peer);
+			}, &st::menuIconPalette);
+			cb(u"MediaTok: Chat Aesthetics Studio (4K обои и OKLCH)"_q, [=] {
+				MediaTok::ShowChatAestheticsStudioBox(controller, peer);
+			}, &st::menuIconPhoto);
+			cb(u"MediaTok: Конструктор профиля и шаблоны"_q, [=] {
+				MediaTok::ShowProfileConstructorBox(controller);
+			}, &st::menuIconProfile);
+			cb(u"MediaTok: Нативный подарок / NFT в чат"_q, [=] {
+				MediaTok::ShowVisualGiftSenderBox(controller, peer);
+			}, &st::menuIconGiftPremium);
+			cb(peer->isSelf() ? u"MediaTok: Мои интеграции"_q : u"MediaTok: Интеграции профиля"_q, [=] {
+				MediaTok::ShowIntegrationsManagerBox(controller, peer);
+			}, &st::menuIconLink);
+			if (!MediaTok::IsCryptoProfileActionsHidden()) {
+				cb(peer->isSelf() ? u"MediaTok: Tonkeeper (1:1)"_q : u"Tonkeeper · Отправить TON"_q, [=] {
+					MediaTok::ShowTonkeeperWalletBox(controller, peer);
+				}, &st::menuIconMediaTokGram);
+				cb(peer->isSelf() ? u"MediaTok: Кошелёк Gram (Визуал + Рил)"_q : u"Отправить Gram (@gram)"_q, [=] {
+					MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::Gram);
+				}, &st::menuIconMediaTokGram);
+				cb(peer->isSelf() ? u"MediaTok: CryptoBot @send (Визуал + Рил)"_q : u"Отправить CryptoBot (@send)"_q, [=] {
+					MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::CryptoBot);
+				}, &st::menuIconMediaTokCryptoBot);
+				cb(peer->isSelf() ? u"MediaTok: xRocket @xrocket (Визуал + Рил)"_q : u"Отправить xRocket (@xrocket)"_q, [=] {
+					MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::XRocket);
+				}, &st::menuIconMediaTokXRocket);
+			}
+			cb(u"MediaTok: Waves 26–27 & Pro"_q, [=] {
+				MediaTok::ShowWave26_27HubBox(controller, peer);
+			}, &st::menuIconBot);
+		};
+		if (MediaTok::IsCollapsedNftGiftsMenuEnabled()) {
+			_addAction(PeerMenuCallback::Args{
+				.text = u"MediaTok (Визуал, Обои, Подарки, Кошельки)"_q,
+				.handler = nullptr,
+				.icon = &st::menuIconPremium,
+				.fillSubmenu = [=](not_null<Ui::PopupMenu*> menu) {
+					emitMediaTokActions(Ui::Menu::CreateAddActionCallback(menu));
+				},
+			});
+		} else {
+			emitMediaTokActions(_addAction);
+		}
 	}
 	addDeleteChat();
 	addLeaveChat();
@@ -2123,33 +2200,55 @@ void Filler::fillProfileActions() {
 	if (_peer) {
 		const auto peer = _peer;
 		const auto controller = _controller;
-		_addAction(u"MediaTok: Визуал, 4K ава и баннер"_q, [=] {
-			MediaTok::ShowVisualProfileBox(controller, peer);
-		}, &st::menuIconEdit);
-		_addAction(u"MediaTok: Конструктор профиля и шаблоны"_q, [=] {
-			MediaTok::ShowProfileConstructorBox(controller);
-		}, &st::menuIconPalette);
-		_addAction(u"MediaTok: Нативный подарок / NFT в чат"_q, [=] {
-			MediaTok::ShowVisualGiftSenderBox(controller, peer);
-		}, &st::menuIconGiftPremium);
-		_addAction(peer->isSelf() ? u"MediaTok: Мои интеграции"_q : u"MediaTok: Интеграции профиля"_q, [=] {
-			MediaTok::ShowIntegrationsManagerBox(controller, peer);
-		}, &st::menuIconLink);
-		_addAction(peer->isSelf() ? u"MediaTok: Tonkeeper (1:1)"_q : u"Tonkeeper · Отправить TON"_q, [=] {
-			MediaTok::ShowTonkeeperWalletBox(controller, peer);
-		}, &st::menuIconMediaTokGram);
-		_addAction(peer->isSelf() ? u"MediaTok: Кошелёк Gram (Визуал + Рил)"_q : u"Отправить Gram (@gram)"_q, [=] {
-			MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::Gram);
-		}, &st::menuIconMediaTokGram);
-		_addAction(peer->isSelf() ? u"MediaTok: CryptoBot @send (Визуал + Рил)"_q : u"Отправить CryptoBot (@send)"_q, [=] {
-			MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::CryptoBot);
-		}, &st::menuIconMediaTokCryptoBot);
-		_addAction(peer->isSelf() ? u"MediaTok: xRocket @xrocket (Визуал + Рил)"_q : u"Отправить xRocket (@xrocket)"_q, [=] {
-			MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::XRocket);
-		}, &st::menuIconMediaTokXRocket);
-		_addAction(u"MediaTok: Waves 26–27 & Pro"_q, [=] {
-			MediaTok::ShowWave26_27HubBox(controller, peer);
-		}, &st::menuIconBot);
+		const auto emitMediaTokActions = [&](const PeerMenuCallback &cb) {
+			cb(u"MediaTok: Визуал, 4K ава и баннер"_q, [=] {
+				MediaTok::ShowVisualProfileBox(controller, peer);
+			}, &st::menuIconEdit);
+			cb(u"MediaTok: Discord-эффекты шапки, рамка, Duo и 2-й номер"_q, [=] {
+				MediaTok::ShowDiscordEffectsStudioBox(controller, peer);
+			}, &st::menuIconPalette);
+			cb(u"MediaTok: Chat Aesthetics Studio (4K обои и OKLCH)"_q, [=] {
+				MediaTok::ShowChatAestheticsStudioBox(controller, peer);
+			}, &st::menuIconPhoto);
+			cb(u"MediaTok: Конструктор профиля и шаблоны"_q, [=] {
+				MediaTok::ShowProfileConstructorBox(controller);
+			}, &st::menuIconProfile);
+			cb(u"MediaTok: Нативный подарок / NFT в чат"_q, [=] {
+				MediaTok::ShowVisualGiftSenderBox(controller, peer);
+			}, &st::menuIconGiftPremium);
+			cb(peer->isSelf() ? u"MediaTok: Мои интеграции"_q : u"MediaTok: Интеграции профиля"_q, [=] {
+				MediaTok::ShowIntegrationsManagerBox(controller, peer);
+			}, &st::menuIconLink);
+			if (!MediaTok::IsCryptoProfileActionsHidden()) {
+				cb(peer->isSelf() ? u"MediaTok: Tonkeeper (1:1)"_q : u"Tonkeeper · Отправить TON"_q, [=] {
+					MediaTok::ShowTonkeeperWalletBox(controller, peer);
+				}, &st::menuIconMediaTokGram);
+				cb(peer->isSelf() ? u"MediaTok: Кошелёк Gram (Визуал + Рил)"_q : u"Отправить Gram (@gram)"_q, [=] {
+					MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::Gram);
+				}, &st::menuIconMediaTokGram);
+				cb(peer->isSelf() ? u"MediaTok: CryptoBot @send (Визуал + Рил)"_q : u"Отправить CryptoBot (@send)"_q, [=] {
+					MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::CryptoBot);
+				}, &st::menuIconMediaTokCryptoBot);
+				cb(peer->isSelf() ? u"MediaTok: xRocket @xrocket (Визуал + Рил)"_q : u"Отправить xRocket (@xrocket)"_q, [=] {
+					MediaTok::ShowCryptoWalletSuiteBox(controller, peer, MediaTok::CryptoWalletProvider::XRocket);
+				}, &st::menuIconMediaTokXRocket);
+			}
+			cb(u"MediaTok: Waves 26–27 & Pro"_q, [=] {
+				MediaTok::ShowWave26_27HubBox(controller, peer);
+			}, &st::menuIconBot);
+		};
+		if (MediaTok::IsCollapsedNftGiftsMenuEnabled()) {
+			_addAction(PeerMenuCallback::Args{
+				.text = u"MediaTok (Визуал, Обои, Подарки, Кошельки)"_q,
+				.handler = nullptr,
+				.icon = &st::menuIconPremium,
+				.fillSubmenu = [=](not_null<Ui::PopupMenu*> menu) {
+					emitMediaTokActions(Ui::Menu::CreateAddActionCallback(menu));
+				},
+			});
+		} else {
+			emitMediaTokActions(_addAction);
+		}
 	}
 	addViewDiscussion();
 	addDirectMessages();

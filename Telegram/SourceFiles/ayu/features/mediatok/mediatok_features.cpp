@@ -1,5 +1,6 @@
 // This is part of MediaTok Desktop.
 #include "ayu/features/mediatok/mediatok_features.h"
+#include "ayu/features/mediatok/mediatok_past_parity.h"
 
 #include "apiwrap.h"
 #include "api/api_sending.h"
@@ -4846,7 +4847,31 @@ void ShowVisualProfileBox(
 			rpl::single(u"Дополнительные @юзы отображаются строкой «а также». 4K баннер и 4K аватарки ставятся как себе, так и в любой чужой профиль."_q));
 
 		Ui::AddSkip(container);
-		Ui::AddSubsectionTitle(container, rpl::single(u"Интеграции и подарки Telegram"_q));
+		Ui::AddSubsectionTitle(container, rpl::single(u"Discord-эффекты, интеграции и подарки"_q));
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Discord-эффекты шапки, рамка аватара, Duo и 2-й номер..."_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (weakBox) weakBox->closeBox();
+			const auto c = weakCtrl.get();
+			const auto s = weakSession.get();
+			if (!c || !s) return;
+			if (const auto p = s->data().peerLoaded(peerId)) {
+				ShowDiscordEffectsStudioBox(c, p);
+			}
+		});
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Несжатые 4K обои и OKLCH-бабблы для этого чата..."_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (weakBox) weakBox->closeBox();
+			const auto c = weakCtrl.get();
+			const auto s = weakSession.get();
+			if (!c || !s) return;
+			if (const auto p = s->data().peerLoaded(peerId)) {
+				ShowChatAestheticsStudioBox(c, p);
+			}
+		});
 		container->add(object_ptr<Ui::SettingsButton>(
 			container,
 			rpl::single(isSelfPeer

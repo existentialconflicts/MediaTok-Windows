@@ -1,6 +1,7 @@
 // This is part of MediaTok Desktop — Checkmarks, Section Icons, Auto-Delete & Shadow Ignore Studios.
 // This is part of MediaTok Desktop.
 #include "ayu/features/mediatok/mediatok_features.h"
+#include "ayu/features/mediatok/mediatok_past_parity.h"
 
 #include "apiwrap.h"
 #include "api/api_sending.h"
@@ -2782,6 +2783,14 @@ void SetComposerCharCounterEnabled(bool enabled) {
 
 void ShowDesignStudioBox(not_null<Window::SessionController*> controller) {
 	EnsureDesignStateLoaded();
+	static bool kPurgerRegistered = false;
+	if (!kPurgerRegistered) {
+		kPurgerRegistered = true;
+		RegisterAestheticsCachePurger([] {
+			WallpaperImageCache().clear();
+			BannersState().cache.clear();
+		});
+	}
 	const auto weakCtrl = base::make_weak(controller);
 	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
 		box->setTitle(rpl::single(u"Дизайн MediaTok"_q));
@@ -2846,7 +2855,17 @@ void ShowDesignStudioBox(not_null<Window::SessionController*> controller) {
 		Ui::AddSkip(container);
 		Ui::AddDivider(container);
 		Ui::AddSkip(container);
-		Ui::AddSubsectionTitle(container, rpl::single(u"Обои, галочки и элементы интерфейса"_q));
+		Ui::AddSubsectionTitle(container, rpl::single(u"Обои, OKLCH-эстетика, галочки и элементы интерфейса"_q));
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Chat Aesthetics Studio: бабблы OKLCH, Mesh-обои и mt-theme:// (%1)"_q.arg(ActiveBubbleAestheticsSummary())),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				ShowChatAestheticsStudioBox(c);
+			}
+		});
 
 		container->add(object_ptr<Ui::SettingsButton>(
 			container,
@@ -2895,6 +2914,16 @@ void ShowDesignStudioBox(not_null<Window::SessionController*> controller) {
 			if (weakBox) weakBox->closeBox();
 			if (const auto c = weakCtrl.get()) {
 				ShowSectionIconStudioBox(c);
+			}
+		});
+
+		container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Меню профиля, компактное подменю и очистка кэша ОЗУ"_q),
+			st::infoProfileButton))->setClickedCallback([=] {
+			if (weakBox) weakBox->closeBox();
+			if (const auto c = weakCtrl.get()) {
+				ShowProfileMenuAndRamBox(c);
 			}
 		});
 

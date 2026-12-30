@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/chat/chat_theme.h"
 
+#include "ayu/features/mediatok/mediatok_past_parity.h"
+
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme_readability.h"
 #include "ui/chat/message_bubble.h"
@@ -681,10 +683,28 @@ ChatPaintContext ChatTheme::preparePaintContext(
 			_cacheBubblesTimer->callOnce(kCacheBackgroundFastTimeout);
 		}
 	}
+	auto resolvedPattern = _bubblesBackgroundPattern.get();
+	auto resolvedPatternAverage = _bubblesBackgroundAverage;
+	if (!size.isEmpty() && MediaTok::IsBubbleAestheticsActive()) {
+		const bool isDark = (_backgroundAverage
+			? (_backgroundAverage->lightness() < 128)
+			: (st::windowBg->c.lightness() < 128));
+		std::optional<QColor> okAvg;
+		if (const auto customPat = MediaTok::ActiveAestheticBubblePattern(
+				size,
+				true,
+				isDark,
+				&okAvg)) {
+			resolvedPattern = const_cast<BubblePattern*>(customPat);
+			if (okAvg) {
+				resolvedPatternAverage = *okAvg;
+			}
+		}
+	}
 	return {
 		.st = st,
-		.bubblesPattern = _bubblesBackgroundPattern.get(),
-		.bubblesPatternAverage = _bubblesBackgroundAverage,
+		.bubblesPattern = resolvedPattern,
+		.bubblesPatternAverage = resolvedPatternAverage,
 		.backgroundAverage = _backgroundAverage,
 		.viewport = viewport,
 		.area = area,

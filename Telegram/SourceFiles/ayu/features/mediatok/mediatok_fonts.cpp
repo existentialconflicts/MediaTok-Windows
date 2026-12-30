@@ -70,7 +70,14 @@ struct BundledFontInfo {
 	const char *resourcePath;
 };
 
-constexpr std::array<BundledFontInfo, 80> kBundledFonts = {{
+constexpr std::array<BundledFontInfo, 85> kBundledFonts = {{
+	// Google (5)
+	{ "google_sans", "Google Sans", "Google", ":/mediatok/fonts/mt_google_sans.ttf" },
+	{ "roboto", "Roboto", "Google", ":/mediatok/fonts/mt_roboto.ttf" },
+	{ "open_sans", "Open Sans", "Google", ":/mediatok/fonts/mt_open_sans.ttf" },
+	{ "noto_sans", "Noto Sans", "Google", ":/mediatok/fonts/mt_noto_sans.ttf" },
+	{ "roboto_mono", "Roboto Mono", "Google", ":/mediatok/fonts/mt_roboto_mono.ttf" },
+
 	// Современные (26)
 	{ "inter", "Inter", "Современные", ":/mediatok/fonts/mt_inter.ttf" },
 	{ "montserrat", "Montserrat", "Современные", ":/mediatok/fonts/mt_montserrat.ttf" },

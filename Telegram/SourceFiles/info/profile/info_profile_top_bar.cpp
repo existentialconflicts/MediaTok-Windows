@@ -123,6 +123,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/features/mediatok/mediatok_features.h"
+#include "ayu/features/mediatok/mediatok_past_parity.h"
 #include "ayu/ui/ayu_userpic.h"
 #include "ayu/utils/telegram_helpers.h"
 
@@ -3315,6 +3316,9 @@ void TopBar::paintEvent(QPaintEvent *e) {
 
 	const bool has4kBanner = (_source != Source::Preview)
 		&& MediaTok::HasVisualBanner4k(_peer);
+	const bool hasPersonalColors = (_source != Source::Preview)
+		&& !has4kBanner
+		&& MediaTok::HasPersonalProfileHeaderColors(isOwnPaint);
 	if (has4kBanner) {
 		if (!_edgeColor.current()) {
 			InvokeQueued(this, [=] { adjustColors(QColor(22, 24, 30)); });
@@ -3338,6 +3342,29 @@ void TopBar::paintEvent(QPaintEvent *e) {
 			}
 		} else {
 			paintEdges(p, clipBounds, st::boxBg);
+		}
+	} else if (hasPersonalColors) {
+		const auto [cTop, cBot] = MediaTok::PersonalProfileHeaderColors(isOwnPaint);
+		if (!_edgeColor.current() || *_edgeColor.current() != cTop) {
+			InvokeQueued(this, [=] { adjustColors(cTop); });
+		}
+		QLinearGradient pg(0, 0, 0, height());
+		pg.setColorAt(0.0, cTop);
+		pg.setColorAt(1.0, cBot);
+		if (clipTouchesRoundedCorners(clipBounds)) {
+			QPainterPath rpath;
+			const auto radius = st::boxRadius;
+			rpath.addRoundedRect(
+				rect() + QMargins{ 0, 0, 0, radius + 1 },
+				radius,
+				radius);
+			auto hq = PainterHighQualityEnabler(p);
+			p.save();
+			p.setClipPath(rpath);
+			p.fillRect(rect(), pg);
+			p.restore();
+		} else {
+			p.fillRect(rect(), pg);
 		}
 	} else {
 		if (_hasGradientBg && _cachedGradient.isNull()) {
@@ -3393,6 +3420,13 @@ void TopBar::paintEvent(QPaintEvent *e) {
 		}
 	}
 
+	if (_source != Source::Preview) {
+		const auto bannerFx = MediaTok::PeerBannerEffectId(_peer);
+		if (!bannerFx.isEmpty() && bannerFx != u"none"_q) {
+			MediaTok::PaintProfileBannerEffect(p, rect(), bannerFx);
+		}
+	}
+
 	if (!hideFloatingGifts
 		&& clipBounds.bottom() >= geometry.top()
 		&& clipBounds.top() <= geometry.bottom()) {
@@ -3402,6 +3436,12 @@ void TopBar::paintEvent(QPaintEvent *e) {
 	if (!hideAvatar && clipBounds.intersects(geometry)) {
 		paintUserpic(p, geometry);
 		paintStoryOutline(p, geometry);
+		if (_source != Source::Preview) {
+			const auto frameId = MediaTok::PeerAvatarFrameId(_peer);
+			if (!frameId.isEmpty() && frameId != u"none"_q) {
+				MediaTok::PaintProfileAvatarFrame(p, geometry, frameId);
+			}
+		}
 	}
 
 	paintTabSubtitle(p);

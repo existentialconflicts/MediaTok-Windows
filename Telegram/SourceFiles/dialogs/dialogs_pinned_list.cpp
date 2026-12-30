@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_pinned_list.h"
 
+#include "ayu/features/mediatok/mediatok_past_parity.h"
 #include "data/data_channel.h"
 #include "data/data_forum.h"
 #include "data/data_saved_messages.h"
@@ -14,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/dialogs_entry.h"
 #include "dialogs/dialogs_key.h"
 #include "history/history.h"
+#include "main/main_session.h"
 
 namespace Dialogs {
 
@@ -54,6 +56,9 @@ int PinnedList::addPinnedGetPosition(Key key) {
 void PinnedList::setPinned(Key key, bool pinned) {
 	Expects(key.entry()->folderKnown() || _filterId != 0);
 
+	const int64 accountUserId = (_filterId == 0 && key.history() && !key.entry()->folder())
+		? int64(key.history()->session().userId().bare)
+		: int64(0);
 	if (pinned) {
 		const int position = addPinnedGetPosition(key);
 		if (position) {
@@ -62,6 +67,9 @@ void PinnedList::setPinned(Key key, bool pinned) {
 			for (auto i = 0; i != position + 1; ++i) {
 				_data[i].entry()->cachePinnedIndex(_filterId, i + 1);
 			}
+		}
+		if (accountUserId != 0) {
+			MediaTok::EnforceTopLockedOrder(accountUserId, _data, _filterId, false);
 		}
 	} else if (const auto it = ranges::find(_data, key); it != end(_data)) {
 		const auto index = int(it - begin(_data));
@@ -111,6 +119,13 @@ void PinnedList::applyList(
 				addPinned(history);
 			}
 		});
+	}
+	if (_filterId == 0 && this == owner->chatsList(nullptr)->pinned()) {
+		MediaTok::EnforceTopLockedOrder(
+			int64(owner->session().userId().bare),
+			_data,
+			_filterId,
+			false);
 	}
 }
 
@@ -173,6 +188,13 @@ void PinnedList::reorder(Key key1, Key key2) {
 	std::swap(_data[index1], _data[index2]);
 	key1.entry()->cachePinnedIndex(_filterId, index2 + 1);
 	key2.entry()->cachePinnedIndex(_filterId, index1 + 1);
+	if (_filterId == 0 && key1.history() && !key1.entry()->folder()) {
+		MediaTok::EnforceTopLockedOrder(
+			int64(key1.history()->session().userId().bare),
+			_data,
+			_filterId,
+			true);
+	}
 }
 
 } // namespace Dialogs

@@ -7,7 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/settings_common.h"
 
+#include "base/invoke_queued.h"
 #include "base/timer.h"
+#include <QtCore/QPointer>
+#include <QtWidgets/QLayout>
 #include "lottie/lottie_icon.h"
 #include "menu/menu_send_details.h"
 #include "settings/settings_key_navigation.h"
@@ -263,6 +266,14 @@ void HighlightWidget(QWidget *target, HighlightArgs &&args) {
 	}
 	if (args.scroll) {
 		ScrollToWidget(target);
+		// Re-center on the next event-loop tick after layout/SlideWrap geometry settles
+		// so deep Settings rows never land at y=0 (top of page).
+		const QPointer<QWidget> deferredTarget = target;
+		InvokeQueued(target, [=] {
+			if (deferredTarget) {
+				ScrollToWidget(deferredTarget.data());
+			}
+		});
 	}
 	for (auto parent = target->parentWidget()
 		; parent
@@ -278,13 +289,17 @@ void HighlightWidget(QWidget *target, HighlightArgs &&args) {
 void ScrollToWidget(not_null<QWidget*> target) {
 	const auto scrollIn = [&](auto &&scroll) {
 		if (const auto inner = scroll->widget()) {
-			const auto globalPosition = target->mapToGlobal(QPoint(0, 0));
-			const auto localPosition = inner->mapFromGlobal(globalPosition);
+			inner->activateWindow();
+			if (auto *lay = inner->layout()) {
+				lay->activate();
+			}
+			const auto localPosition = target->mapTo(inner, QPoint(0, 0));
 			const auto localTop = localPosition.y();
 			const auto targetHeight = target->height();
 			const auto scrollHeight = scroll->height();
 			const auto centered = localTop - (scrollHeight - targetHeight) / 2;
-			const auto top = std::clamp(centered, 0, scroll->scrollTopMax());
+			const auto maxTop = std::max(0, inner->height() - scrollHeight);
+			const auto top = std::clamp(centered, 0, std::max(scroll->scrollTopMax(), maxTop));
 			scroll->scrollToY(top);
 		}
 	};

@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/features/mediatok/mediatok_past_parity.h"
 
 
 namespace Ui {
@@ -25,6 +26,19 @@ namespace {
 using Corner = BubbleCornerRounding;
 
 [[nodiscard]] bool UsePatternBubble(const SimpleBubble &args) {
+	if (!args.selected
+		&& !args.outbg
+		&& !args.patternViewport.isEmpty()
+		&& MediaTok::IsBubbleAestheticsActive()) {
+		const bool isDark = (args.st->msgInBg()->c.lightness() < 128);
+		if (MediaTok::ActiveAestheticBubblePattern(
+				args.patternViewport.size(),
+				false,
+				isDark,
+				nullptr) != nullptr) {
+			return true;
+		}
+	}
 	return !args.selected
 		&& args.outbg
 		&& args.pattern
@@ -32,9 +46,26 @@ using Corner = BubbleCornerRounding;
 		&& !args.pattern->pixmap.size().isEmpty();
 }
 
+[[nodiscard]] const BubblePattern *EffectiveBubblePattern(const SimpleBubble &args) {
+	if (!args.outbg && MediaTok::IsBubbleAestheticsActive()) {
+		const bool isDark = (args.st->msgInBg()->c.lightness() < 128);
+		if (const auto customIn = MediaTok::ActiveAestheticBubblePattern(
+				args.patternViewport.size(),
+				false,
+				isDark,
+				nullptr)) {
+			return customIn;
+		}
+	}
+	return args.pattern;
+}
+
 [[nodiscard]] float64 PatternBubbleOpacity(
 		const SimpleBubble &args,
 		float64 wasOpacity) {
+	if (MediaTok::IsBubbleAestheticsActive()) {
+		return wasOpacity;
+	}
 	return args.st->msgOutBg()->c.alphaF() * wasOpacity;
 }
 
@@ -225,7 +256,10 @@ void PaintPatternBubble(QPainter &p, const SimpleBubble &args) {
 	const auto wasOpacity = p.opacity();
 	const auto opacity = PatternBubbleOpacity(args, wasOpacity);
 	const auto shadowOpacity = opacity * args.st->msgOutShadow()->c.alphaF();
-	const auto pattern = args.pattern;
+	const auto pattern = EffectiveBubblePattern(args);
+	if (!pattern || pattern->pixmap.size().isEmpty()) {
+		return;
+	}
 	const auto &tail = (args.rounding.bottomRight == Corner::Tail)
 		? pattern->tailRight
 		: pattern->tailLeft;
@@ -433,16 +467,19 @@ void PaintBubble(QPainter &p, const BubbleWithGaps &args) {
 			width,
 			mask.height() / int(mask.devicePixelRatio()));
 		if (pattern) {
-			const auto wasOpacity = p.opacity();
-			p.setOpacity(PatternBubbleOpacity(args.simple, wasOpacity));
-			PaintPatternBubblePart(
-				p,
-				args.simple.patternViewport,
-				args.simple.pattern->pixmap,
-				target,
-				mask,
-				patternCache);
-			p.setOpacity(wasOpacity);
+			const auto effPat = EffectiveBubblePattern(args.simple);
+			if (effPat && !effPat->pixmap.size().isEmpty()) {
+				const auto wasOpacity = p.opacity();
+				p.setOpacity(PatternBubbleOpacity(args.simple, wasOpacity));
+				PaintPatternBubblePart(
+					p,
+					args.simple.patternViewport,
+					effPat->pixmap,
+					target,
+					mask,
+					patternCache);
+				p.setOpacity(wasOpacity);
+			}
 		} else {
 			const auto &st = args.simple.st->messageStyle(
 				args.simple.outbg,

@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/section_widget.h"
 
 #include "ayu/features/mediatok/mediatok_features.h"
+#include "ayu/features/mediatok/mediatok_past_parity.h"
 
 #include "boxes/premium_preview_box.h"
 #include "core/application.h"
@@ -360,6 +361,18 @@ void SectionWidget::PaintBackground(
 			QPainter p(widget);
 			p.setClipRect(clip);
 			p.drawImage(QPoint(0, fromy), wp);
+			return;
+		}
+	}
+	if (MediaTok::HasMeshGradientWallpaper()) {
+		const auto fillHeight = controller->content()->height();
+		const auto fromy = controller->content()->backgroundFromY();
+		const auto mesh = MediaTok::MeshGradientWallpaperForSize(
+			QSize(widget->width(), std::max(widget->height(), fillHeight)));
+		if (!mesh.isNull()) {
+			QPainter p(widget);
+			p.setClipRect(clip);
+			p.drawImage(QPoint(0, fromy), mesh);
 			return;
 		}
 	}

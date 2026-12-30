@@ -125,6 +125,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "ayu/ayu_settings.h"
 #include "ayu/features/mediatok/mediatok_features.h"
+#include "ayu/features/mediatok/mediatok_past_parity.h"
 #include "ayu/features/mediatok/mediatok_waves.h"
 #include "ayu/ui/boxes/edit_mark_box.h"
 #include "ayu/ui/utils/ayu_profile_values.h"
@@ -1821,6 +1822,46 @@ BlockPart DetailsFiller::makeInfo() {
 				AddPhoneSpoilerMenu(request.menu, user);
 			};
 			phoneLabel->setContextMenuHook(hook);
+		}
+		if (!MediaTok::IsProfileElementHidden(u"row_phone"_q, isOwn)) {
+			const auto secondPhone = MediaTok::PeerSecondPhone(user);
+			if (!secondPhone.isEmpty()) {
+				addInfoOneLine(
+					rpl::single(u"Второй номер"_q),
+					rpl::single(TextWithEntities{ secondPhone }),
+					tr::lng_profile_copy_phone(tr::now),
+					st::infoProfileLabeledPadding);
+			}
+		}
+		{
+			const auto duoPartner = MediaTok::PeerDuoPartner(user);
+			if (!duoPartner.isEmpty()) {
+				const auto duoLbl = MediaTok::PeerDuoLabel(user).trimmed();
+				const auto rowTitle = duoLbl.isEmpty() ? u"Duo"_q : duoLbl;
+				const auto cleanTag = duoPartner.startsWith('@')
+					? duoPartner.mid(1)
+					: duoPartner;
+				const auto duoLine = addInfoOneLine(
+					rpl::single(rowTitle),
+					rpl::single(tr::link(
+						u"@"_q + cleanTag,
+						u"https://t.me/"_q + cleanTag)),
+					tr::lng_context_copy_mention(tr::now),
+					st::infoProfileLabeledUsernamePadding);
+				duoLine.text->setClickHandlerFilter([=](
+						const ClickHandlerPtr &handler,
+						Qt::MouseButton button) {
+					if (button == Qt::LeftButton) {
+						if (const auto strong = weak.get()) {
+							strong->showPeerByLink(Window::PeerByLinkInfo{
+								.usernameOrId = cleanTag,
+							});
+							return false;
+						}
+					}
+					return true;
+				});
+			}
 		}
 		if (!MediaTok::IsProfileElementHidden(u"row_bio"_q, isOwn)) {
 			auto label = user->isBot()

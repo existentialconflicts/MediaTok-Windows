@@ -286,7 +286,7 @@ void FillSpeedMenu(
 	auto allSpeeds = base::make_unique_q<Ui::Menu::Action>(
 		menu,
 		st.dropdown.menu,
-		u"Все скорости (0.25x – 8x)…"_q,
+		u"Все 200 скоростей (0.2x – 100x)..."_q,
 		[=, parentWidget = QPointer<QWidget>(menu->window()), ownerGuard = QPointer<QWidget>(ownerWidget)] {
 			if (ownerWidget && !ownerGuard) {
 				return;
@@ -305,13 +305,13 @@ void FillSpeedMenu(
 					}
 				});
 			}
-			dlg->setWindowTitle(u"Скорость воспроизведения (0.25x – 8x)"_q);
-			dlg->resize(360, 520);
+			dlg->setWindowTitle(u"Скорость воспроизведения (0.2x – 100x)"_q);
+			dlg->resize(380, 560);
 			dlg->setStyleSheet(
 				u"QDialog { background: #10161F; color: #F5F7FA; }"
 				"QLabel { color: #F5F7FA; font-size: 14px; font-weight: 600; }"
 				"QLineEdit { background: #1D2633; color: #FFFFFF; border: 1px solid #2B394D; border-radius: 8px; padding: 7px 10px; font-size: 13px; }"
-				"QPushButton { background: #1D2633; color: #E2E8F0; border: 1px solid #2B394D; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; }"
+				"QPushButton { background: #1D2633; color: #E2E8F0; border: 1px solid #2B394D; border-radius: 8px; padding: 6px 8px; font-size: 12px; font-weight: 600; }"
 				"QPushButton:hover { background: #263447; border-color: #45AEF5; }"
 				"QListWidget { background: #151D29; color: #F5F7FA; border: 1px solid #243041; border-radius: 10px; font-size: 14px; outline: none; }"
 				"QListWidget::item { padding: 8px 12px; border-bottom: 1px solid #1E2837; }"
@@ -321,13 +321,13 @@ void FillSpeedMenu(
 			root->setContentsMargins(14, 14, 14, 14);
 			root->setSpacing(10);
 
-			auto *title = new QLabel(u"Все 32 скорости (шаг 0.25x)"_q, dlg);
+			auto *title = new QLabel(u"200 скоростей со звуком (0.2x – 100x)"_q, dlg);
 			root->addWidget(title);
 
 			auto *jumpRow = new QHBoxLayout();
-			jumpRow->setSpacing(6);
+			jumpRow->setSpacing(5);
 			auto *list = new QListWidget(dlg);
-			for (const float64 jp : { 0.5, 1.0, 1.5, 2.0, 4.0, 8.0 }) {
+			for (const float64 jp : { 0.5, 1.0, 1.5, 2.0, 4.0, 10.0, 25.0, 100.0 }) {
 				auto *btn = new QPushButton(
 					(std::fmod(jp, 1.0) < 0.01)
 						? u"%1x"_q.arg(int(jp))
@@ -343,7 +343,7 @@ void FillSpeedMenu(
 
 			auto *customRow = new QHBoxLayout();
 			auto *input = new QLineEdit(dlg);
-			input->setPlaceholderText(u"Своя скорость (0.2 – 8.0), напр. 2.5"_q);
+			input->setPlaceholderText(u"Своя скорость (0.2 – 100.0), напр. 3.5 или 20"_q);
 			input->setText(QString::number(currentSpeed, 'f', 1));
 			auto *applyBtn = new QPushButton(u"Применить"_q, dlg);
 			applyBtn->setStyleSheet(u"QPushButton { background: #45AEF5; color: #FFFFFF; border: none; border-radius: 8px; padding: 7px 14px; font-weight: 700; }"_q);
@@ -367,22 +367,41 @@ void FillSpeedMenu(
 			customRow->addWidget(applyBtn);
 			root->addLayout(customRow);
 
-			int activeRow = 3;
-			for (int i = 1; i <= 32; ++i) {
-				const double sp = double(i) * 0.25;
-				const QString label = (i % 4 == 0)
-					? u"%1x"_q.arg(i / 4)
-					: (i % 2 == 0)
-						? u"%1x"_q.arg(sp, 0, 'f', 1)
-						: u"%1x"_q.arg(sp, 0, 'f', 2);
-				const bool chosen = (std::abs(sp - currentSpeed) < 0.06);
+			// 200 distinct speeds from 0.2x to 100.0x:
+			//   - 0.2x .. 10.0x in 0.1x steps (99 speeds)
+			//   - 10.5x .. 30.0x in 0.5x steps (40 speeds)
+			//   - 31x .. 91x in 1.0x steps (61 speeds) + 100x => 200 speeds
+			std::vector<double> all200;
+			all200.reserve(200);
+			for (int i = 2; i <= 100; ++i) {
+				all200.push_back(double(i) * 0.1);
+			}
+			for (int i = 21; i <= 60; ++i) {
+				all200.push_back(double(i) * 0.5);
+			}
+			for (int i = 31; i <= 90; ++i) {
+				all200.push_back(double(i));
+			}
+			all200.push_back(100.0);
+
+			int activeRow = 8;
+			double bestDiff = 1e9;
+			for (int idx = 0; idx < int(all200.size()); ++idx) {
+				const double sp = all200[idx];
+				const bool isInt = (std::abs(sp - std::round(sp)) < 0.01);
+				const QString label = isInt
+					? u"%1x"_q.arg(int(std::round(sp)))
+					: u"%1x"_q.arg(sp, 0, 'f', 1);
+				const double diff = std::abs(sp - currentSpeed);
+				if (diff < bestDiff) {
+					bestDiff = diff;
+					activeRow = idx;
+				}
+				const bool chosen = (diff < 0.04);
 				auto *item = new QListWidgetItem(
-					chosen ? (label + u"  ✓"_q) : label,
+					chosen ? (label + u"  [активно]"_q) : label,
 					list);
 				item->setData(Qt::UserRole, sp);
-				if (chosen) {
-					activeRow = i - 1;
-				}
 			}
 			list->setCurrentRow(activeRow);
 			list->scrollToItem(list->item(activeRow), QAbstractItemView::PositionAtCenter);

@@ -18,6 +18,7 @@
 #include "ayu/features/forward/ayu_forward_rich.h"
 #include "ayu/features/mediatok/mediatok_ai_pipeline.h"
 #include "ayu/features/mediatok/mediatok_features.h"
+#include "ayu/features/mediatok/mediatok_past_parity.h"
 #include "ayu/features/mediatok/mediatok_wave26_27.h"
 #include "ayu/ui/context_menu/menu_item_subtext.h"
 #include "ayu/ui/boxes/edit_mark_box.h"
@@ -1290,7 +1291,7 @@ void AddAskGeminiAction(
 			}
 		},
 		&st::menuIconInfo);
-	if (hasText) {
+	if (hasText && !MediaTok::IsPromptInjectionContextHidden()) {
 		menu->addAction(
 			u"Ghost-черновик в моем стиле (#4518)"_q,
 			[=] {

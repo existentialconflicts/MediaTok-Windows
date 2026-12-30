@@ -288,6 +288,8 @@ set(ayugram_files
 
         ayu/features/mediatok/mediatok_features.cpp
         ayu/features/mediatok/mediatok_features.h
+        ayu/features/mediatok/mediatok_past_parity.cpp
+        ayu/features/mediatok/mediatok_past_parity.h
         ayu/features/mediatok/mediatok_updater.cpp
         ayu/features/mediatok/mediatok_ui_studios.cpp
         ayu/features/mediatok/mediatok_phishing.cpp

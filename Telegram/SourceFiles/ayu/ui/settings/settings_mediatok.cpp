@@ -6,6 +6,7 @@
 #include "ayu/features/mediatok/mediatok_features.h"
 #include "ayu/features/mediatok/mediatok_fonts.h"
 #include "ayu/features/mediatok/mediatok_langs.h"
+#include "ayu/features/mediatok/mediatok_past_parity.h"
 #include "ayu/features/mediatok/mediatok_wallets.h"
 #include "ayu/features/mediatok/mediatok_wave26_27.h"
 #include "ayu/features/mediatok/mediatok_waves.h"
@@ -594,16 +595,17 @@ void BuildFontsSection(SectionBuilder &builder) {
 	MediaTok::BindSectionCustomIcon(
 		builder.addButton({
 			.id = u"mediatok/fontsStudio"_q,
-			.title = rpl::single(u"Студия шрифтов MediaTok (80+ клиента • .ttf редактор • 32 стиля чата)"_q),
+			.title = rpl::single(u"Студия шрифтов MediaTok (85 клиента вкл. Google Sans • .ttf редактор • 32 стиля)"_q),
 			.icon = { &st::menuIconFont },
 			.label = rpl::single(MediaTok::ActiveChatTextStyleId().isEmpty()
-				? u"80+ шрифтов"_q
+				? u"85 шрифтов"_q
 				: MediaTok::ActiveChatTextStyleName()),
 			.onClick = [=] {
 				if (controller) {
 					MediaTok::ShowFontsStudioBox(controller, 0);
 				}
 			},
+			.keywords = { u"google sans"_q, u"roboto"_q, u"noto sans"_q, u"open sans"_q, u"шрифты"_q },
 		}),
 		u"mediatok/fontsStudio"_q);
 
@@ -676,6 +678,31 @@ void BuildAutoUpdateSection(SectionBuilder &builder) {
 		u"mediatok/designStudio"_q);
 
 	builder.addButton({
+		.id = u"mediatok/chatAestheticsStudio"_q,
+		.title = rpl::single(u"Chat Aesthetics Studio (Apple & Google OKLCH, Mesh-обои, mt-theme://)"_q),
+		.icon = { &st::menuIconPalette },
+		.label = rpl::single(MediaTok::ActiveBubbleAestheticsSummary()),
+		.onClick = [=] {
+			if (controller) {
+				MediaTok::ShowChatAestheticsStudioBox(controller);
+			}
+		},
+		.keywords = { u"oklch"_q, u"aesthetics"_q, u"mesh"_q, u"градиент"_q, u"темы"_q, u"sakura"_q, u"gemini"_q },
+	});
+
+	builder.addButton({
+		.id = u"mediatok/personalProfileColors"_q,
+		.title = rpl::single(u"Персональный градиент шапки профиля (с защитой контраста)"_q),
+		.icon = { &st::menuIconProfile },
+		.onClick = [=] {
+			if (controller) {
+				MediaTok::ShowPersonalProfileColorsBox(controller);
+			}
+		},
+		.keywords = { u"цвет шапки"_q, u"градиент профиля"_q, u"контраст"_q },
+	});
+
+	builder.addButton({
 		.id = u"mediatok/wallpaper4k"_q,
 		.title = rpl::single(u"Несжатые 4K обои чатов"_q),
 		.icon = { &st::menuIconPhoto },
@@ -727,6 +754,30 @@ void BuildAutoUpdateSection(SectionBuilder &builder) {
 			}
 		},
 		.keywords = { u"настройки"_q, u"скрыть"_q, u"тумблеры"_q, u"мой профиль"_q },
+	});
+
+	builder.addButton({
+		.id = u"mediatok/topLockedPins"_q,
+		.title = rpl::single(u"Верхние закрепы без смещения вниз"_q),
+		.icon = { &st::menuIconPin },
+		.onClick = [=] {
+			if (controller) {
+				MediaTok::ShowTopLockedChatsManagerBox(controller);
+			}
+		},
+		.keywords = { u"закрепы"_q, u"сверху"_q, u"зафиксировать"_q, u"pins"_q },
+	});
+
+	builder.addButton({
+		.id = u"mediatok/profileMenuAndRam"_q,
+		.title = rpl::single(u"Меню профиля (скрытие крипто, компактное подменю) и очистка ОЗУ"_q),
+		.icon = { &st::menuIconClear },
+		.onClick = [=] {
+			if (controller) {
+				MediaTok::ShowProfileMenuAndRamBox(controller);
+			}
+		},
+		.keywords = { u"озу"_q, u"кэш"_q, u"крипто"_q, u"подменю"_q, u"ram"_q },
 	});
 
 	MediaTok::BindSectionCustomIcon(

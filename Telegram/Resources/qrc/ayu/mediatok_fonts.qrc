@@ -20,6 +20,7 @@
         <file alias="mt_fira_sans.ttf">../../fonts/mediatok/mt_fira_sans.ttf</file>
         <file alias="mt_forum.ttf">../../fonts/mediatok/mt_forum.ttf</file>
         <file alias="mt_golos_text.ttf">../../fonts/mediatok/mt_golos_text.ttf</file>
+        <file alias="mt_google_sans.ttf">../../fonts/mediatok/mt_google_sans.ttf</file>
         <file alias="mt_ibm_plex_mono.ttf">../../fonts/mediatok/mt_ibm_plex_mono.ttf</file>
         <file alias="mt_inter.ttf">../../fonts/mediatok/mt_inter.ttf</file>
         <file alias="mt_jetbrains_mono.ttf">../../fonts/mediatok/mt_jetbrains_mono.ttf</file>
@@ -35,8 +36,10 @@
         <file alias="mt_montserrat.ttf">../../fonts/mediatok/mt_montserrat.ttf</file>
         <file alias="mt_mulish.ttf">../../fonts/mediatok/mt_mulish.ttf</file>
         <file alias="mt_neucha.ttf">../../fonts/mediatok/mt_neucha.ttf</file>
+        <file alias="mt_noto_sans.ttf">../../fonts/mediatok/mt_noto_sans.ttf</file>
         <file alias="mt_nunito.ttf">../../fonts/mediatok/mt_nunito.ttf</file>
         <file alias="mt_onest.ttf">../../fonts/mediatok/mt_onest.ttf</file>
+        <file alias="mt_open_sans.ttf">../../fonts/mediatok/mt_open_sans.ttf</file>
         <file alias="mt_oswald.ttf">../../fonts/mediatok/mt_oswald.ttf</file>
         <file alias="mt_pacifico.ttf">../../fonts/mediatok/mt_pacifico.ttf</file>
         <file alias="mt_pangolin.ttf">../../fonts/mediatok/mt_pangolin.ttf</file>
@@ -48,6 +51,8 @@
         <file alias="mt_press_start_2p.ttf">../../fonts/mediatok/mt_press_start_2p.ttf</file>
         <file alias="mt_pt_sans.ttf">../../fonts/mediatok/mt_pt_sans.ttf</file>
         <file alias="mt_raleway.ttf">../../fonts/mediatok/mt_raleway.ttf</file>
+        <file alias="mt_roboto.ttf">../../fonts/mediatok/mt_roboto.ttf</file>
+        <file alias="mt_roboto_mono.ttf">../../fonts/mediatok/mt_roboto_mono.ttf</file>
         <file alias="mt_rubik.ttf">../../fonts/mediatok/mt_rubik.ttf</file>
         <file alias="mt_rubik_broken_fax.ttf">../../fonts/mediatok/mt_rubik_broken_fax.ttf</file>
         <file alias="mt_rubik_bubbles.ttf">../../fonts/mediatok/mt_rubik_bubbles.ttf</file>
