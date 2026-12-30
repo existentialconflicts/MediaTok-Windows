@@ -2781,6 +2781,8 @@ void SetComposerCharCounterEnabled(bool enabled) {
 	RepaintAllTopLevelWidgets();
 }
 
+void ClearBannersRuntimeCache();
+
 void ShowDesignStudioBox(not_null<Window::SessionController*> controller) {
 	EnsureDesignStateLoaded();
 	static bool kPurgerRegistered = false;
@@ -2788,7 +2790,7 @@ void ShowDesignStudioBox(not_null<Window::SessionController*> controller) {
 		kPurgerRegistered = true;
 		RegisterAestheticsCachePurger([] {
 			WallpaperImageCache().clear();
-			BannersState().cache.clear();
+			ClearBannersRuntimeCache();
 		});
 	}
 	const auto weakCtrl = base::make_weak(controller);
@@ -2966,6 +2968,10 @@ struct BannersMetaState {
 BannersMetaState &BannersState() {
 	static BannersMetaState state;
 	return state;
+}
+
+void ClearBannersRuntimeCache() {
+	BannersState().cache.clear();
 }
 
 void EnsureBannersMetaLoaded() {

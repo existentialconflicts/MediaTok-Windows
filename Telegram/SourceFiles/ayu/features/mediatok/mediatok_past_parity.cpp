@@ -1639,7 +1639,7 @@ void ShowTopLockedChatsManagerBox(not_null<Window::SessionController*> controlle
 					st::infoBlockButton))->setClickedCallback([=] {
 					const auto c = weakCtrl.get();
 					if (!c) return;
-					ToggleDialogTopLocked(accId, did);
+					(void)ToggleDialogTopLocked(accId, did);
 					c->session().data().notifyPinnedDialogsOrderUpdated();
 					c->showToast(u"Фиксация сверху снята: %1"_q.arg(title));
 					if (weakBox) weakBox->closeBox();
