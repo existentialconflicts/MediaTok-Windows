@@ -117,6 +117,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 
+#include <QtCore/QTimer>
 #include <QtGui/QClipboard>
 #include <QtGui/QDragMoveEvent>
 #include <QtGui/QGuiApplication>
@@ -2537,8 +2538,10 @@ void TopBar::updateStatusPosition(float64 progressCurrent) {
 		progressCurrent);
 
 	if (const auto rating = _starsRating.get()) {
-		rating->setVisible(!hideRating);
-		if (!hideRating) {
+		if (hideRating) {
+			rating->setOpacity(0.);
+			rating->moveTo(-10000, -10000);
+		} else {
 			rating->moveTo(statusLeft, statusTop - st::lineWidth);
 			rating->setOpacity(progressCurrent);
 		}
