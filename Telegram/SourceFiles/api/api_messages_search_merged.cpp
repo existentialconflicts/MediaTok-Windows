@@ -72,7 +72,9 @@ void MessagesSearchMerged::disableMigrated() {
 
 void MessagesSearchMerged::addFound(const FoundMessages &data) {
 	for (const auto &message : data.messages) {
-		_concatedFound.messages.push_back(message);
+		if (!ranges::contains(_concatedFound.messages, message)) {
+			_concatedFound.messages.push_back(message);
+		}
 	}
 }
 

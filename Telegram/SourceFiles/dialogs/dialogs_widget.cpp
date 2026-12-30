@@ -50,6 +50,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/dialogs_search_from_controllers.h"
 #include "dialogs/dialogs_top_bar_suggestion.h"
 #include "history/view/history_view_contact_status.h"
+#include "history/view/history_view_element.h"
 #include "history/view/history_view_group_call_bar.h"
 #include "history/view/history_view_requests_bar.h"
 #include "history/view/history_view_top_bar_widget.h"
@@ -108,6 +109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_window.h"
 
 #include <QtCore/QMimeData>
+#include <QtCore/QRegularExpression>
 #include <QtGui/QTextBlock>
 #include <QtWidgets/QScrollBar>
 #include <QtWidgets/QTextEdit>
@@ -3850,6 +3852,93 @@ void Widget::searchReceived(
 		process->full = true;
 		return std::vector<not_null<HistoryItem*>>();
 	});
+	if (type.start && type.peer && !type.migrated && !type.posts && _searchQueryTags.empty()) {
+		if (const auto inPeer = searchInPeer()) {
+			const auto history = session().data().historyLoaded(inPeer);
+			auto qLower = _searchQuery.toLower();
+			qLower.replace(QChar(0x0451), QChar(0x0435));
+			const auto tokens = qLower.trimmed().split(
+				QRegularExpression(u"\\s+"_q),
+				Qt::SkipEmptyParts);
+			if (history && !tokens.isEmpty()) {
+				auto existing = base::flat_set<FullMsgId>();
+				for (const auto &item : messages) {
+					existing.emplace(item->fullId());
+				}
+				const auto topic = searchInTopic();
+				const auto sublist = _openedForum
+					? nullptr
+					: _searchState.inChat.sublist();
+				const auto fromPeer = sublist
+					? nullptr
+					: (inPeer->isUser() ? nullptr : _searchQueryFrom);
+				const auto savedPeer = sublist
+					? sublist->sublistPeer().get()
+					: (inPeer->isSelf() ? _searchQueryFrom : nullptr);
+				auto extra = std::vector<not_null<HistoryItem*>>();
+				for (auto blockIt = history->blocks.rbegin();
+						blockIt != history->blocks.rend();
+						++blockIt) {
+					const auto &views = (*blockIt)->messages;
+					for (auto viewIt = views.rbegin();
+							viewIt != views.rend();
+							++viewIt) {
+						const auto item = (*viewIt)->data();
+						if (!IsServerMsgId(item->id)
+							|| item->isService()
+							|| existing.contains(item->fullId())) {
+							continue;
+						}
+						if (topic && !item->inThread(topic->rootId())) {
+							continue;
+						}
+						if (fromPeer && item->from() != fromPeer) {
+							continue;
+						}
+						if (savedPeer && item->sublistPeerId() != savedPeer->id) {
+							continue;
+						}
+						const auto &rawText = item->originalText().text;
+						if (rawText.isEmpty()) {
+							continue;
+						}
+						auto norm = rawText.toLower();
+						norm.replace(QChar(0x0451), QChar(0x0435));
+						auto allMatched = true;
+						for (const auto &tok : tokens) {
+							if (!norm.contains(tok)) {
+								allMatched = false;
+								break;
+							}
+						}
+						if (!allMatched) {
+							continue;
+						}
+						existing.emplace(item->fullId());
+						extra.push_back(item);
+						if (extra.size() >= 200) {
+							break;
+						}
+					}
+					if (extra.size() >= 200) {
+						break;
+					}
+				}
+				if (!extra.empty()) {
+					const auto added = int(extra.size());
+					messages.insert(messages.end(), extra.begin(), extra.end());
+					ranges::sort(messages, [](
+							not_null<HistoryItem*> a,
+							not_null<HistoryItem*> b) {
+						return a->id > b->id;
+					});
+					fullCount = std::max(
+						fullCount + added,
+						int(messages.size()));
+				}
+			}
+		}
+	}
 	_inner->searchReceived(messages, inject, type, fullCount);
 
 	process->requestId = 0;

@@ -15,12 +15,114 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "history/view/history_view_element.h"
 #include "main/main_session.h"
+
+#include <QtCore/QRegularExpression>
 
 namespace Api {
 namespace {
 
 constexpr auto kSearchPerPage = 50;
+constexpr auto kLocalPartialSearchLimit = 200;
+
+[[nodiscard]] QString NormalizePartialSearchText(const QString &value) {
+	auto lowered = value.toLower();
+	lowered.replace(QChar(0x0451), QChar(0x0435)); // ё -> е
+	return lowered;
+}
+
+[[nodiscard]] QStringList TokenizePartialSearchQuery(const QString &query) {
+	const auto normalized = NormalizePartialSearchText(query).trimmed();
+	if (normalized.isEmpty()) {
+		return {};
+	}
+	return normalized.split(QRegularExpression(u"\\s+"_q), Qt::SkipEmptyParts);
+}
+
+void MergeLocalHistorySubstringMatches(
+		not_null<History*> history,
+		const MessagesSearch::Request &request,
+		FoundMessages &found) {
+	if (!request.tags.empty()) {
+		return;
+	}
+	const auto tokens = TokenizePartialSearchQuery(request.query);
+	if (tokens.isEmpty()) {
+		return;
+	}
+	auto existing = base::flat_set<FullMsgId>(
+		found.messages.begin(),
+		found.messages.end());
+	const auto from = request.from;
+	const auto filterFromPeer = history->peer->isUser() ? nullptr : from;
+	const auto filterSavedPeer = history->peer->isSelf() ? from : nullptr;
+	std::vector<FullMsgId> extra;
+
+	for (auto blockIt = history->blocks.rbegin();
+			blockIt != history->blocks.rend();
+			++blockIt) {
+		const auto &messages = (*blockIt)->messages;
+		for (auto viewIt = messages.rbegin();
+				viewIt != messages.rend();
+				++viewIt) {
+			const auto item = (*viewIt)->data();
+			if (!IsServerMsgId(item->id) || item->isService()) {
+				continue;
+			}
+			const auto fullId = item->fullId();
+			if (existing.contains(fullId)) {
+				continue;
+			}
+			if (request.filter == SearchFilter::Pinned && !item->isPinned()) {
+				continue;
+			}
+			if (request.topMsgId && !item->inThread(request.topMsgId)) {
+				continue;
+			}
+			if (filterFromPeer && item->from() != filterFromPeer) {
+				continue;
+			}
+			if (filterSavedPeer && item->sublistPeerId() != filterSavedPeer->id) {
+				continue;
+			}
+			const auto &rawText = item->originalText().text;
+			if (rawText.isEmpty()) {
+				continue;
+			}
+			const auto normalized = NormalizePartialSearchText(rawText);
+			auto matchedAll = true;
+			for (const auto &token : tokens) {
+				if (!normalized.contains(token)) {
+					matchedAll = false;
+					break;
+				}
+			}
+			if (!matchedAll) {
+				continue;
+			}
+			existing.emplace(fullId);
+			extra.push_back(fullId);
+			if (int(extra.size()) >= kLocalPartialSearchLimit) {
+				break;
+			}
+		}
+		if (int(extra.size()) >= kLocalPartialSearchLimit) {
+			break;
+		}
+	}
+	if (extra.empty()) {
+		return;
+	}
+	const auto addedCount = int(extra.size());
+	found.messages.insert(found.messages.end(), extra.begin(), extra.end());
+	ranges::sort(found.messages, [](const FullMsgId &a, const FullMsgId &b) {
+		return (a.msg != b.msg) ? (a.msg > b.msg) : (a.peer > b.peer);
+	});
+	found.total = std::max(
+		std::max(found.total, 0) + addedCount,
+		int(found.messages.size()));
+}
 
 [[nodiscard]] MessageIdsList HistoryItemsFromTL(
 		not_null<Data::Session*> data,
@@ -211,6 +313,14 @@ void MessagesSearch::searchReceived(
 	});
 	if (!_offsetId) {
 		_cacheOfStartByToken.emplace(nextToken, result);
+		MergeLocalHistorySubstringMatches(_history, _request, found);
+	} else if (!found.messages.empty()) {
+		auto seen = base::flat_set<FullMsgId>();
+		found.messages.erase(
+			ranges::remove_if(found.messages, [&](const FullMsgId &id) {
+				return !seen.emplace(id).second;
+			}),
+			found.messages.end());
 	}
 	_requestId = 0;
 	_offsetId = found.messages.empty()

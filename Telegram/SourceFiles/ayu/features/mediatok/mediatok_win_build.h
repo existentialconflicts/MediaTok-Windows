@@ -2,5 +2,5 @@
 #pragma once
 
 #ifndef MEDIATOK_WIN_BUILD_NUMBER
-#define MEDIATOK_WIN_BUILD_NUMBER 56
+#define MEDIATOK_WIN_BUILD_NUMBER 57
 #endif
