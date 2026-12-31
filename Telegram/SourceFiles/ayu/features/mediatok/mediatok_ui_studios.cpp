@@ -2970,10 +2970,6 @@ BannersMetaState &BannersState() {
 	return state;
 }
 
-void ClearBannersRuntimeCache() {
-	BannersState().cache.clear();
-}
-
 void EnsureBannersMetaLoaded() {
 	auto &s = BannersState();
 	if (s.loaded) return;
@@ -3016,6 +3012,10 @@ void SaveBannersMeta() {
 }
 
 } // namespace
+
+void ClearBannersRuntimeCache() {
+	BannersState().cache.clear();
+}
 
 QString VisualBannerFilePath(int64 dialogId) {
 	return BannersDirPath() + u"/banner_%1.jpg"_q.arg(dialogId);
